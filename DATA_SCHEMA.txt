@@ -1,0 +1,41 @@
+HBN CCD pre-change RT experiment, initial code release
+
+Source recordings are not included. Before processing, freeze the exact R4,
+R5, R7, and R9 dataset versions, preprocessing recipe, EEGDash parser version,
+and source event tables. Audit the meaning of stimulus_onset and RT in each
+release. Do not mix multiple representations of the same participant or run.
+R9 must remain unused for fitting, early stopping, feature selection, or
+hyperparameter decisions.
+
+1. Prepare one channels.json containing an ordered JSON list of actual EEG
+channel names. Each of six scalp regions in rt_pipeline.py must have at least
+one member in the selected list. The same channel order is used for all runs.
+
+2. For each BDF, EDF, or FIF recording, run convert_recording.py with the EEG
+path, corresponding BIDS events.tsv, channels.json, output directory, release,
+subject ID, and run ID. It creates a continuous EEG .npy file in MNE EEG units,
+an audited *_trials.csv with stimulus onset/RT, and source SHA-256 metadata.
+The trial extraction calls EEGDash's HBN build_trial_table. Inspect the event
+mapping and errors before using the manifest.
+
+3. Concatenate all *_trials.csv files into a manifest with columns:
+subject,release,run,onset,rt,correct,eeg_path,sfreq
+Subject IDs must be stable across releases. onset and rt are seconds. EEG
+paths are absolute. If preprocessing differs across releases, harmonize it
+before feature extraction. Source filtering and exclusion decisions belong
+in a frozen experimental protocol.
+
+4. python rt_pipeline.py prepare --manifest MANIFEST.csv
+       --channels channels.json --output FEATURES_DIR
+Optionally supply --flicker-hz F1 F2 only after verifying the task's two
+frequencies in source metadata. Without this option, three band features are
+used; with it, two additional features are extracted per region.
+
+5. python rt_pipeline.py train --data FEATURES_DIR --output RESULTS_DIR
+
+The code produces locked_predictions.csv and metrics.json. These are valid
+scientific results only after the actual source audit and experimental plan
+are frozen. Participant-level uncertainty intervals, calibration, RT exclusion
+sensitivity, and multiple random seeds remain work for the final paper.
+
+No participant EEG, derived trial data, or manuscript is intended for GitHub.
