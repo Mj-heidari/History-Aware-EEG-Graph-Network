@@ -1,0 +1,7 @@
+outputs/
+__pycache__/
+*.pyc
+*.npy
+*.npz
+*.bdf
+*.tsv

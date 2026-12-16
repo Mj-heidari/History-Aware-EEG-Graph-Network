@@ -1,0 +1,29 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "1. Inspect HBN releases",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/run.py",
+      "args": ["inspect"],
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "2. Prepare EEG features",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/run.py",
+      "args": ["prepare"],
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "3. Fit and evaluate R9",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/run.py",
+      "args": ["fit"],
+      "console": "integratedTerminal"
+    }
+  ]
+}

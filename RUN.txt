@@ -1,0 +1,22 @@
+HBN CCD reaction-time study, local Windows / VS Code
+
+Dataset root: D:\EEG_Dataset\HBN_100Hz
+Required subfolders: R4_L100_bdf, R5_L100_bdf, R7_L100_bdf, R9_L100_bdf
+Each release should contain the BIDS subject folders with *_task-contrastChangeDetection*_eeg.bdf and matching *_events.tsv.
+
+Select a Python environment in VS Code. In the integrated terminal from this project directory:
+    python -m pip install -r requirements.txt
+    python run.py inspect
+    python run.py prepare
+    python run.py fit
+
+The outputs/audit/recording_audit.csv file lists missing events and eligible trials.
+The outputs/prepared/ folder holds derived features and trial provenance.
+The outputs/locked_R9/ folder holds predictions, metrics, and input hashes.
+
+Optional preliminary smoke test: python run.py prepare --limit 3 --output preview
+A limited preparation cannot be used for the final fit.
+
+The first run may take several hours depending on BDF size and storage speed. Existing derived outputs are never assumed to be independent of their source versions; freeze the downloaded releases and review the audit before the R9 fit. The R9 output refuses to overwrite an existing locked evaluation.
+
+The 100 Hz BDF files are already filtered to 0.5–50 Hz upstream. Feature extraction filters each 2-second window only; this design prevents additional use of post-target samples by that step but cannot undo upstream filtering. Strict online causality requires verification of source preprocessing.

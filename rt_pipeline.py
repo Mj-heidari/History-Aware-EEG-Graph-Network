@@ -22,13 +22,15 @@ from sklearn.preprocessing import StandardScaler
 
 
 BANDS = ((4., 8.), (8., 13.), (13., 30.))
+# Fixed EGI GSN 200 sensor groups, checked against the net channel map.
+# The six summaries are scalp sensor aggregates, not source localization.
 REGIONS = {
-    "frontal": ("Fp1", "Fp2", "F3", "F4", "Fz", "FC1", "FC2"),
-    "central": ("C3", "C4", "Cz", "CP1", "CP2"),
-    "parietal": ("P3", "P4", "Pz", "PO3", "PO4"),
-    "occipital": ("O1", "O2", "Oz"),
-    "temporal_left": ("T7", "TP7", "P7"),
-    "temporal_right": ("T8", "TP8", "P8"),
+    "frontal": ("E22", "E15", "E14", "E25", "E11", "E124"),
+    "central": ("E37", "E31", "E106", "E105", "Cz"),
+    "parietal": ("E53", "E61", "E62", "E79", "E87"),
+    "occipital": ("E72", "E75", "E76", "E83"),
+    "temporal_left": ("E46", "E51", "E59"),
+    "temporal_right": ("E109", "E98", "E92"),
 }
 
 
@@ -198,11 +200,14 @@ def network(regions: int, bands: int, behavior: int, history: int):
 
 
 def fit_neural(seq, mask, beh, target, base, valid_seq, valid_mask, valid_beh,
-               valid_target, valid_base, *, behavior_only=False, epochs=100, seed=2026):
+               valid_target, valid_base, *, behavior_only=False, epochs=100, seed=2026, device="auto"):
     import torch
     torch.manual_seed(seed)
+    resolved = "cuda" if device == "auto" and torch.cuda.is_available() else ("cpu" if device == "auto" else device)
+    device = torch.device(resolved)
     model = network(seq.shape[2], seq.shape[3], beh.shape[1], seq.shape[1])
     model.behavior_only = behavior_only
+    model.to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=1e-3)
     def tensors(s, m, b, y, p):
         return (torch.tensor(s), torch.tensor(m), torch.tensor(b),
@@ -214,18 +219,23 @@ def fit_neural(seq, mask, beh, target, base, valid_seq, valid_mask, valid_beh,
     for _ in range(epochs):
         model.train()
         for ids in np.array_split(rng.permutation(len(target)), max(1, int(np.ceil(len(target)/64)))):
-            s, m, b, y, p = (t[ids] for t in train)
+            s, m, b, y, p = (t[ids].to(device) for t in train)
             mu, logvar = model(s, m, b).unbind(-1)
             logvar = logvar.clamp(-6, 3)
             loss = .5 * (((y - p - mu) ** 2) * torch.exp(-logvar) + logvar).mean()
             opt.zero_grad(); loss.backward(); torch.nn.utils.clip_grad_norm_(model.parameters(), 1.); opt.step()
         model.eval()
         with torch.no_grad():
-            mu = model(*val[:3])[:, 0]
-            score = torch.mean((val[3] - val[4] - mu) ** 2).item()
+            total, count = 0., 0
+            for ids in np.array_split(np.arange(len(valid_target)), max(1, int(np.ceil(len(valid_target) / 256)))):
+                mu = model(*(t[ids].to(device) for t in val[:3]))[:, 0]
+                err = val[3][ids].to(device) - val[4][ids].to(device) - mu
+                total += float(torch.sum(err.square()).item())
+                count += len(ids)
+            score = total / count
         if score < best - 1e-5:
             best, patience = score, 0
-            state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+            state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
         else:
             patience += 1
             if patience >= 15:
@@ -234,7 +244,7 @@ def fit_neural(seq, mask, beh, target, base, valid_seq, valid_mask, valid_beh,
     return model
 
 
-def evaluate(meta, seq, mask, beh, output: Path, holdout="R9", seed=2026):
+def evaluate(meta, seq, mask, beh, output: Path, holdout="R9", seed=2026, epochs=100, device="auto"):
     import torch
     output.mkdir(parents=True, exist_ok=True)
     for name in ("locked_predictions.csv", "metrics.json"):
@@ -289,12 +299,19 @@ def evaluate(meta, seq, mask, beh, output: Path, holdout="R9", seed=2026):
         model = fit_neural(train_s, train_v, bs.transform(beh[fit_idx]).astype(np.float32),
             y[fit_idx], fitted, val_s, val_v,
             bs.transform(beh[val_idx]).astype(np.float32), y[val_idx], base_val,
-            behavior_only=only, seed=seed)
+            behavior_only=only, seed=seed, epochs=epochs, device=device)
         model.eval()
+        model_device = next(model.parameters()).device
+        means, variances = [], []
+        scaled_beh = bs.transform(beh[test_idx]).astype(np.float32)
         with torch.no_grad():
-            delta, logvar = model(torch.tensor(test_s), torch.tensor(test_v),
-                torch.tensor(bs.transform(beh[test_idx]), dtype=torch.float32)).unbind(-1)
-        models[key] = (base_test + delta.numpy(), logvar.clamp(-6, 3).numpy())
+            for ids in np.array_split(np.arange(len(test_idx)), max(1, int(np.ceil(len(test_idx) / 256)))):
+                result = model(torch.as_tensor(test_s[ids], device=model_device),
+                    torch.as_tensor(test_v[ids], device=model_device),
+                    torch.as_tensor(scaled_beh[ids], device=model_device))
+                means.append(result[:, 0].cpu().numpy())
+                variances.append(result[:, 1].clamp(-6, 3).cpu().numpy())
+        models[key] = (base_test + np.concatenate(means), np.concatenate(variances))
     truth = y[test_idx]
     out = meta.iloc[test_idx][["subject", "release", "run", "onset", "rt"]].copy()
     out["observed_log_rt"] = truth

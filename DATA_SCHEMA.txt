@@ -1,41 +1,12 @@
-HBN CCD pre-change RT experiment, initial code release
+HBN contrast change detection RT data schema
 
-Source recordings are not included. Before processing, freeze the exact R4,
-R5, R7, and R9 dataset versions, preprocessing recipe, EEGDash parser version,
-and source event tables. Audit the meaning of stimulus_onset and RT in each
-release. Do not mix multiple representations of the same participant or run.
-R9 must remain unused for fitting, early stopping, feature selection, or
-hyperparameter decisions.
+Input: BIDS L100 BDF derivatives from releases R4, R5, R7, and R9.
+Recording keys: release, sub- identifier, run. Stimulus anchor: left_target or right_target event within a contrastTrial_start interval. Response: first matching time-ordered button press after that anchor and before the next trial; correctness compares response side to target side. Eligible response latency is at least 0.15 s and less than 2.4 s. Missed responses, ambiguous targets, invalid signal windows, and incomplete 2 s pre-change windows are excluded.
 
-1. Prepare one channels.json containing an ordered JSON list of actual EEG
-channel names. Each of six scalp regions in rt_pipeline.py must have at least
-one member in the selected list. The same channel order is used for all runs.
+Six fixed scalp sensor groups use the 128-channel EGI GSN 200 channel map. The names E1-E128 and Cz in channels.tsv refer to numbered net electrodes. Each region is a compact scalp summary, not an anatomical source or connectivity estimate. The feature vector is log10 mean Welch PSD in theta 4-8 Hz, alpha 8-13 Hz, beta 13-30 Hz, and within 1 Hz of the task flicker frequencies 20 and 25 Hz. The task sidecar identifies the latter two values.
 
-2. For each BDF, EDF, or FIF recording, run convert_recording.py with the EEG
-path, corresponding BIDS events.tsv, channels.json, output directory, release,
-subject ID, and run ID. It creates a continuous EEG .npy file in MNE EEG units,
-an audited *_trials.csv with stimulus onset/RT, and source SHA-256 metadata.
-The trial extraction calls EEGDash's HBN build_trial_table. Inspect the event
-mapping and errors before using the manifest.
+Prepared files: trials.csv rows align with features.npy first dimension, shape [trials, six regions, five features]. feature_schema.json stores the window and regional mapping; source_audit.csv records per-recording trial counts, source paths, event checksums, and sidecar checksums. shards/ contains resumable per-recording feature extracts; rerun preparation on unchanged data to resume.
 
-3. Concatenate all *_trials.csv files into a manifest with columns:
-subject,release,run,onset,rt,correct,eeg_path,sfreq
-Subject IDs must be stable across releases. onset and rt are seconds. EEG
-paths are absolute. If preprocessing differs across releases, harmonize it
-before feature extraction. Source filtering and exclusion decisions belong
-in a frozen experimental protocol.
+Evaluation: R4/R5/R7 development participants are separated into fit and validation groups. A subject-grouped cross-fitted ridge behavior predictor supplies training offsets. R9 remains isolated from training and validation. Both the EEG history model and behavior-only neural control use the same past-response features. The current-window ablation, boosted behavioral reference, and rolling median provide additional comparisons. A prior response becomes available only after its trial completes.
 
-4. python rt_pipeline.py prepare --manifest MANIFEST.csv
-       --channels channels.json --output FEATURES_DIR
-Optionally supply --flicker-hz F1 F2 only after verifying the task's two
-frequencies in source metadata. Without this option, three band features are
-used; with it, two additional features are extracted per region.
-
-5. python rt_pipeline.py train --data FEATURES_DIR --output RESULTS_DIR
-
-The code produces locked_predictions.csv and metrics.json. These are valid
-scientific results only after the actual source audit and experimental plan
-are frozen. Participant-level uncertainty intervals, calibration, RT exclusion
-sensitivity, and multiple random seeds remain work for the final paper.
-
-No participant EEG, derived trial data, or manuscript is intended for GitHub.
+The 100 Hz BDF derivatives have upstream filtering. Within-window processing excludes additional post-change samples, while upstream preprocessing requires separate audit before describing the system as strictly causal online EEG prediction.
