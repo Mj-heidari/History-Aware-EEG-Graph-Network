@@ -1,12 +1,57 @@
-HBN contrast change detection RT data schema
+HBN L100 | Analysis specification
 
-Input: BIDS L100 BDF derivatives from releases R4, R5, R7, and R9.
-Recording keys: release, sub- identifier, run. Stimulus anchor: left_target or right_target event within a contrastTrial_start interval. Response: first matching time-ordered button press after that anchor and before the next trial; correctness compares response side to target side. Eligible response latency is at least 0.15 s and less than 2.4 s. Missed responses, ambiguous targets, invalid signal windows, and incomplete 2 s pre-change windows are excluded.
+The loader reads BIDS task-contrastChangeDetection run BDFs and events.tsv.
+Available and unknown availability flags are admitted. Other flags are excluded.
+Repeated IDs within development releases trigger review. Development IDs and
+identical BDF hashes are excluded from R9. The audit lists file paths and hashes.
+Stable IDs are assumed. Release transfer does not establish site transfer.
 
-Six fixed scalp sensor groups use the 128-channel EGI GSN 200 channel map. The names E1-E128 and Cz in channels.tsv refer to numbered net electrodes. Each region is a compact scalp summary, not an anatomical source or connectivity estimate. The feature vector is log10 mean Welch PSD in theta 4-8 Hz, alpha 8-13 Hz, beta 13-30 Hz, and within 1 Hz of the task flicker frequencies 20 and 25 Hz. The task sidecar identifies the latter two values.
+For each contrastTrial_start interval, exactly one target is required. The first
+post-target button press before the next trial is eligible for RT in [0.15,2.4)
+seconds, including incorrect responses. Correctness is side agreement. Histories
+count retained trials only and reset each run. Misses are outside the estimand.
+The first retained response supplies context only. Each participant needs at
+least 10 scored trials. A default minimum of 30 retained R9 participants is a
+feasibility rule, not a power calculation. More than 10% recording errors or a
+missing required release stops analysis. Review lesser losses in recordings.csv.
 
-Prepared files: trials.csv rows align with features.npy first dimension, shape [trials, six regions, five features]. feature_schema.json stores the window and regional mapping; source_audit.csv records per-recording trial counts, source paths, event checksums, and sidecar checksums. shards/ contains resumable per-recording feature extracts; rerun preparation on unchanged data to resume.
+The six fixed EGI sensor subsets are in rt_pipeline.py. Cz is omitted as reference.
+Bad channels marked in run sidecars are removed. Check sensor labels, montage and
+preprocessing against every release. There is no comprehensive artifact rejection.
+Each 200-sample window ends before the target. Bandpass filtering within the window
+and Welch log10 mean PSD give theta, alpha, beta, 20 and 25 Hz features. The two
+flicker bands overlap beta. Upstream filtering can limit real-time interpretation.
 
-Evaluation: R4/R5/R7 development participants are separated into fit and validation groups. A subject-grouped cross-fitted ridge behavior predictor supplies training offsets. R9 remains isolated from training and validation. Both the EEG history model and behavior-only neural control use the same past-response features. The current-window ablation, boosted behavioral reference, and rolling median provide additional comparisons. A prior response becomes available only after its trial completes.
+The target is natural log RT in seconds. Deviation subtracts the median of up to
+five previous retained log RTs. Subtracting the same reference from prediction
+and outcome preserves absolute error. Behavior includes prior median, mean,
+SD, last log RT and correctness, history count, position and elapsed time.
+A participant split reserves 20% for validation. The training participants alone
+supply feature scaling, tree fits and up to five grouped ridge folds for neural
+offsets. Validation and R9 offsets use ridge refitted on the training partition.
+Validation selects stopping epochs. No refit on validation subjects is performed.
 
-The 100 Hz BDF derivatives have upstream filtering. Within-window processing excludes additional post-change samples, while upstream preprocessing requires separate audit before describing the system as strictly causal online EEG prediction.
+median, ridge, boosted and extra_trees are behavioral references.
+behavior uses the neural correction head with zero EEG context.
+flat_mlp encodes the current 30 EEG features. gru processes up to 11 windows.
+graph_current uses a single window. graph_history adds ten masked prior windows.
+All graph variants use regional embeddings, four attention heads, a learned
+directed additive edge bias, feedforward layers, residuals and normalization.
+The current query pools time tokens with learned lag embeddings.
+graph_change adds a behavior-gated difference between the current region-pooled
+embedding and its available past mean before normalization. This is a proposed
+model component. The gates and attention weights have no causal interpretation.
+
+All six neural models minimize Gaussian residual negative log likelihood with
+AdamW, up to 60 epochs and patience 10. Three seed means are averaged on the
+log scale. Variance combines mean predicted variance and between-seed variance.
+NLL omits no Gaussian constant in reporting. Coverage uses a moment-matched
+normal 90% interval. Baseline uncertainty fields are blank. Millisecond errors
+use exponentiated log point estimates. RMSE is calculated per person then averaged.
+
+Primary contrast is graph_change minus behavior in participant mean log MAE.
+Secondary contrasts include graph_history minus graph_current for the history
+effect and graph_change minus graph_history for the gate. Negative favors the
+first model. Intervals are paired 95% percentiles from 5000 participant bootstrap
+draws conditional on fitted models. Secondary comparisons are exploratory with
+no multiplicity adjustment. Report all models even if a baseline wins.

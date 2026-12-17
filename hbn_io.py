@@ -1,7 +1,9 @@
 """Index BIDS CCD recordings and extract stimulus-anchored EEG summaries."""
+
 from __future__ import annotations
 
 import hashlib
+import mne
 import json
 import os
 import re
@@ -10,13 +12,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from rt_pipeline import REGIONS, spectral_features
+from rt_pipeline import REGIONS, spectral_features, sequences
 
 RELEASES = ("R4", "R5", "R7", "R9")
 FREQUENCIES = (20.0, 25.0)
 RECORDING = re.compile(
     r"^(?P<subject>sub-[^_]+)_task-contrastChangeDetection"
-    r"(?:_run-(?P<run>\d+))?_eeg\.bdf$", re.IGNORECASE
+    r"(?:_run-(?P<run>\d+))?_eeg\.bdf$",
+    re.IGNORECASE,
 )
 
 
@@ -28,12 +31,12 @@ def digest(path: Path) -> str:
     return h.hexdigest()
 
 
-def discover(root: Path) -> list[dict]:
+def discover(root: Path, releases=RELEASES) -> list[dict]:
     root = root.expanduser()
     if not root.is_dir():
         raise FileNotFoundError(f"Dataset directory does not exist: {root}")
     records = []
-    for release in RELEASES:
+    for release in releases:
         folder = root / f"{release}_L100_bdf"
         if not folder.is_dir():
             raise FileNotFoundError(f"Missing release folder: {folder}")
@@ -45,6 +48,7 @@ def discover(root: Path) -> list[dict]:
                 raise ValueError(f"participant_id absent from {participants_file}")
             if participants.participant_id.duplicated().any():
                 raise ValueError(f"Duplicate participant_id in {participants_file}")
+            participants["participant_id"] = participants.participant_id.str.lower()
             availability = participants.set_index("participant_id")
         for eeg in sorted(folder.rglob("*.bdf")):
             match = RECORDING.match(eeg.name)
@@ -55,16 +59,35 @@ def discover(root: Path) -> list[dict]:
             sidecar = eeg.with_name(eeg.name[:-8] + "_eeg.json")
             if not sidecar.is_file():
                 sidecar = folder / "task-contrastChangeDetection_eeg.json"
-            run = match["run"] or "1"
+            run = str(int(match["run"] or "1"))
             status = "unknown"
             field = f"contrastChangeDetection_{int(run)}"
-            if availability is not None and field in availability and match["subject"] in availability.index:
-                status = str(availability.loc[match["subject"], field]).lower()
-            records.append({"release": release, "subject": match["subject"],
-                            "run": run, "availability": status, "eeg": eeg,
-                            "events": events, "channels": channels, "sidecar": sidecar})
+            if (
+                availability is not None
+                and field in availability
+                and match["subject"].lower() in availability.index
+            ):
+                status = (
+                    str(availability.loc[match["subject"].lower(), field])
+                    .strip()
+                    .lower()
+                )
+            records.append(
+                {
+                    "release": release,
+                    "subject": match["subject"].lower(),
+                    "run": run,
+                    "availability": status,
+                    "eeg": eeg,
+                    "events": events,
+                    "channels": channels,
+                    "sidecar": sidecar,
+                }
+            )
     if not records:
-        raise FileNotFoundError("No task-contrastChangeDetection *_eeg.bdf files were found")
+        raise FileNotFoundError(
+            "No task-contrastChangeDetection *_eeg.bdf files were found"
+        )
     keys = [(r["release"], r["subject"], r["run"]) for r in records]
     if len(keys) != len(set(keys)):
         raise ValueError("Two BDF files share the same release, subject, and run")
@@ -73,16 +96,15 @@ def discover(root: Path) -> list[dict]:
         releases_by_subject.setdefault(r["subject"], set()).add(r["release"])
     repeated = {s: sorted(v) for s, v in releases_by_subject.items() if len(v) > 1}
     if repeated:
-        raise ValueError(f"Participant occurs in multiple releases: {list(repeated.items())[:10]}")
-    train_subjects = {r["subject"] for r in records if r["release"] != "R9"}
-    test_subjects = {r["subject"] for r in records if r["release"] == "R9"}
-    overlap = train_subjects & test_subjects
-    if overlap:
-        raise ValueError(f"Development/R9 participant overlap: {sorted(overlap)[:10]}")
+        raise ValueError(
+            f"Participant occurs in multiple releases: {list(repeated.items())[:10]}"
+        )
     return records
 
 
-def trial_table(events: pd.DataFrame, *, min_rt: float, max_rt: float) -> tuple[pd.DataFrame, dict]:
+def trial_table(
+    events: pd.DataFrame, *, min_rt: float, max_rt: float
+) -> tuple[pd.DataFrame, dict]:
     if not {"onset", "value"} <= set(events):
         raise ValueError("events.tsv needs onset and value columns")
     events = events[["onset", "value"]].copy()
@@ -104,154 +126,144 @@ def trial_table(events: pd.DataFrame, *, min_rt: float, max_rt: float) -> tuple[
             ambiguous += 1
             continue
         stimulus = ts.iloc[0]
-        rs = responses.loc[(responses.onset >= stimulus.onset) &
-                           (responses.onset < min(end, stimulus.onset + max_rt))]
+        rs = responses.loc[
+            (responses.onset >= stimulus.onset)
+            & (responses.onset < min(end, stimulus.onset + max_rt))
+        ]
         if rs.empty:
             continue
         response = rs.iloc[0]
         rt = float(response.onset - stimulus.onset)
         if not min_rt <= rt < max_rt:
             continue
-        correct = (stimulus.value == "left_target" and response.value == "left_buttonPress") or (
-            stimulus.value == "right_target" and response.value == "right_buttonPress")
-        rows.append((float(stimulus.onset), rt, int(correct), stimulus.value, response.value))
+        correct = (
+            stimulus.value == "left_target" and response.value == "left_buttonPress"
+        ) or (
+            stimulus.value == "right_target" and response.value == "right_buttonPress"
+        )
+        rows.append(
+            (float(stimulus.onset), rt, int(correct), stimulus.value, response.value)
+        )
     table = pd.DataFrame(rows, columns=["onset", "rt", "correct", "target", "response"])
     if not table.empty and table.onset.duplicated().any():
         raise ValueError("Duplicate stimulus anchors in events.tsv")
-    audit = {"trial_starts": len(starts), "targets": len(targets),
-             "responses": len(responses), "matched": len(table),
-             "ambiguous_target_intervals": ambiguous}
+    audit = {
+        "trial_starts": len(starts),
+        "targets": len(targets),
+        "responses": len(responses),
+        "matched": len(table),
+        "ambiguous_target_intervals": ambiguous,
+    }
     return table, audit
 
 
-def inspect(root: Path, output: Path) -> list[dict]:
-    records = discover(root)
-    output.mkdir(parents=True, exist_ok=True)
-    rows = []
-    for r in records:
-        row = {k: str(v) for k, v in r.items()}
-        row.update({name + "_exists": r[name].is_file() for name in ("events", "channels", "sidecar")})
-        if r["events"].is_file():
-            try:
-                frame = pd.read_csv(r["events"], sep="\t", usecols=["onset", "value"])
-                trial, audit = trial_table(frame, min_rt=.15, max_rt=2.4)
-                row.update(audit)
-                row["event_columns"] = ",".join(pd.read_csv(r["events"], sep="\t", nrows=0).columns)
-            except (ValueError, KeyError) as exc:
-                row["error"] = str(exc)
-        rows.append(row)
-    report = pd.DataFrame(rows)
-    report.to_csv(output / "recording_audit.csv", index=False)
-    print(report.groupby("release", sort=True).agg(recordings=("eeg", "size"),
-          participants=("subject", "nunique")).to_string())
-    print(f"Audit written to {output / 'recording_audit.csv'}")
-    return records
+def extract(r):
+    trials, audit = trial_table(
+        pd.read_csv(r["events"], sep="\t"), min_rt=0.15, max_rt=2.4
+    )
+    if trials.empty:
+        return [], [], audit
+    names = [n for region in REGIONS.values() for n in region]
+    if r["channels"].exists():
+        table = pd.read_csv(r["channels"], sep="\t")
+        if "status" in table:
+            bad = set(table.loc[table.status.str.lower() == "bad", "name"])
+            names = [n for n in names if n not in bad]
+    rows, features = [], []
+    with mne.io.read_raw_bdf(r["eeg"], preload=False, verbose="ERROR") as raw:
+        if abs(raw.info["sfreq"] - 100) > 1e-5:
+            raise ValueError("Expected 100 Hz")
+        lookup = {
+            re.sub(r"^EEG\s*", "", name.strip().upper()): i
+            for i, name in enumerate(raw.ch_names)
+        }
+        picks = [lookup[n] for n in names]
+        for t in trials.itertuples():
+            stop = int(np.floor(t.onset * 100 + 1e-8))
+            if stop < 200 or stop > raw.n_times:
+                continue
+            signal = raw.get_data(picks=picks, start=stop - 200, stop=stop)
+            if not np.isfinite(signal).all() or not np.ptp(signal, axis=1).any():
+                continue
+            features.append(spectral_features(signal, 100, names, FREQUENCIES))
+            rows.append([t.onset, t.rt, t.correct])
+    return rows, features, dict(audit, sensors=",".join(names))
 
 
-def prepare(root: Path, output: Path, *, seconds: float = 2.,
-            min_rt: float = .15, max_rt: float = 2.4, limit: int | None = None):
-    import mne
-    if seconds <= 0 or not 0 < min_rt < max_rt:
-        raise ValueError("Invalid window or reaction time limits")
-    records = discover(root)
-    if limit is not None:
-        if limit < 1:
-            raise ValueError("limit must be positive")
-        records = records[:limit]
-    output.mkdir(parents=True, exist_ok=True)
-    shards = output / "shards"
-    shards.mkdir(exist_ok=True)
-    all_features, all_trials, provenance = [], [], []
-    names = sorted({name for group in REGIONS.values() for name in group},
-                   key=lambda x: int(x[1:]) if x.startswith("E") else 129)
-    for index, record in enumerate(records, 1):
-        if record["availability"] not in ("available", "unknown"):
-            print(f"[{index}/{len(records)}] skipping {record['availability']}: {record['eeg']}")
+def dataset(root, out, releases, blocked=(), hashes=()):
+    records = discover(root, releases)
+    cache = out.parent / "cache"
+    cache.mkdir(exist_ok=True)
+    audit, frames, arrays = [], [], []
+    seen = set(hashes)
+    for i, r in enumerate(records, 1):
+        a = {k: str(v) for k, v in r.items()}
+        audit.append(a)
+        if r["subject"] in blocked or r["availability"] not in ("available", "unknown"):
+            a["status"] = "overlap" if r["subject"] in blocked else "quality"
             continue
-        if not record["events"].is_file():
-            print(f"[{index}/{len(records)}] missing events: {record['eeg']}")
-            continue
-        event_digest = digest(record["events"])
-        stats = record["eeg"].stat()
-        cache_key = hashlib.sha256(json.dumps({
-            "bdf": str(record["eeg"].resolve()), "bytes": stats.st_size,
-            "mtime_ns": stats.st_mtime_ns, "events": event_digest,
-            "window": seconds, "min_rt": min_rt, "max_rt": max_rt,
-            "channels": names, "flicker": FREQUENCIES,
-        }, sort_keys=True).encode()).hexdigest()
-        shard = shards / f"{record['release']}_{record['subject']}_run-{record['run']}.npz"
-        if shard.is_file():
-            with np.load(shard, allow_pickle=False) as saved:
-                if str(saved["cache_key"].item()) == cache_key:
-                    cached = json.loads(str(saved["rows"].item()))
-                    all_trials.extend(cached)
-                    all_features.extend(saved["features"])
-                    provenance.append(json.loads(str(saved["provenance"].item())))
-                    print(f"[{index}/{len(records)}] resumed {record['subject']} run {record['run']}: {len(cached)} trials", flush=True)
-                    continue
-        events = pd.read_csv(record["events"], sep="\t")
-        trials, audit = trial_table(events, min_rt=min_rt, max_rt=max_rt)
-        if trials.empty:
-            print(f"[{index}/{len(records)}] no eligible trials: {record['eeg']}")
-            continue
-        raw = mne.io.read_raw_bdf(record["eeg"], preload=False, verbose="ERROR")
-        sfreq = float(raw.info["sfreq"])
-        if abs(sfreq - 100.) > .05:
-            raise ValueError(f"Expected 100 Hz BDF: {record['eeg']} has {sfreq} Hz")
-        by_name = {channel.casefold(): i for i, channel in enumerate(raw.ch_names)}
-        missing = [channel for channel in names if channel.casefold() not in by_name]
-        if missing:
-            raise ValueError(f"Missing mapped EEG channels in {record['eeg']}: {missing}")
-        picks = [by_name[channel.casefold()] for channel in names]
-        n_samples = int(round(seconds * sfreq))
-        retained = 0
-        record_trials, record_features = [], []
-        for trial in trials.itertuples(index=False):
-            stop = int(round(trial.onset * sfreq))
-            start = stop - n_samples
-            if start < 0 or stop > raw.n_times:
+        try:
+            for field in ("eeg", "events", "channels", "sidecar"):
+                path = r[field]
+                a[field + "_hash"] = digest(path) if path.exists() else ""
+            if a["eeg_hash"] in seen:
+                a["status"] = "duplicate recording"
                 continue
-            eeg = raw.get_data(picks=picks, start=start, stop=stop)
-            if eeg.shape != (len(names), n_samples) or not np.isfinite(eeg).all():
-                continue
-            feat = spectral_features(eeg, sfreq, names, FREQUENCIES)
-            record_features.append(feat)
-            record_trials.append({"release": record["release"],
-                               "subject": record["subject"], "run": record["run"],
-                               "onset": trial.onset, "rt": trial.rt,
-                               "correct": trial.correct,
-                               "source_bdf": str(record["eeg"])})
-            retained += 1
-        source_record = {"release": record["release"], "subject": record["subject"],
-                           "availability": record["availability"],
-                           "run": record["run"], "retained": retained,
-                           "events_sha256": event_digest,
-                           "sidecar_sha256": digest(record["sidecar"]) if record["sidecar"].is_file() else None,
-                           "channels_sha256": digest(record["channels"]) if record["channels"].is_file() else None,
-                           "sampling_hz": sfreq, "candidate_trials": audit["matched"],
-                           "bdf_path": str(record["eeg"]), "bdf_bytes": stats.st_size}
-        all_trials.extend(record_trials)
-        all_features.extend(record_features)
-        provenance.append(source_record)
-        temporary = shard.with_name(shard.name + ".tmp")
-        with temporary.open("wb") as stream:
-            np.savez_compressed(stream, cache_key=cache_key, rows=json.dumps(record_trials),
-                                features=np.asarray(record_features, dtype=np.float32),
-                                provenance=json.dumps(source_record))
-        os.replace(temporary, shard)
-        print(f"[{index}/{len(records)}] {record['release']} {record['subject']} run {record['run']}: {retained} trials", flush=True)
-    if not all_trials:
-        raise ValueError("No valid CCD trial windows found; inspect recording_audit.csv")
-    frame = pd.DataFrame(all_trials)
-    if frame.duplicated(["release", "subject", "run", "onset"]).any():
-        raise ValueError("Duplicate retained event keys")
-    frame.to_csv(output / "trials.csv", index=False)
-    np.save(output / "features.npy", np.stack(all_features))
-    pd.DataFrame(provenance).to_csv(output / "source_audit.csv", index=False)
-    (output / "feature_schema.json").write_text(json.dumps({
-        "window_seconds": seconds, "min_rt": min_rt, "max_rt": max_rt,
-        "flicker_hz": FREQUENCIES, "regions": REGIONS,
-        "channel_order": names, "stimulus_anchor": "contrast change target onset",
-        "upstream_derivative": "HBN L100 BDF; verify preprocessing provenance before online claims",
-    }, indent=2))
-    print(f"Saved {len(frame)} trial features to {output}")
+            key = hashlib.sha256(
+                json.dumps(
+                    [
+                        a,
+                        digest(Path(__file__)),
+                        digest(Path(__file__).with_name("rt_pipeline.py")),
+                        mne.__version__,
+                    ],
+                    sort_keys=True,
+                ).encode()
+            ).hexdigest()
+            file = cache / (key + ".npz")
+            if file.exists():
+                with np.load(file, allow_pickle=False) as z:
+                    rows, x, stats = (
+                        z["rows"],
+                        z["features"],
+                        json.loads(z["stats"].item()),
+                    )
+            else:
+                rows, x, stats = extract(r)
+                tmp = file.with_suffix(".tmp")
+                with tmp.open("wb") as f:
+                    np.savez(f, rows=rows, features=x, stats=json.dumps(stats))
+                os.replace(tmp, file)
+            a.update(stats, retained=len(rows), status="ok" if len(rows) else "empty")
+            if len(rows):
+                seen.add(a["eeg_hash"])
+                frame = pd.DataFrame(rows, columns=["onset", "rt", "correct"])
+                for k in ("subject", "release", "run"):
+                    frame[k] = r[k]
+                frames.append(frame)
+                arrays.append(x)
+        except (
+            ValueError,
+            KeyError,
+            OSError,
+            RuntimeError,
+            IndexError,
+            EOFError,
+        ) as err:
+            a.update(status="error", reason=str(err))
+            print(r["eeg"], err)
+        if i % 50 == 0 or i == len(records):
+            print(f"{i}/{len(records)} recordings", flush=True)
+    report = pd.DataFrame(audit)
+    report.to_csv(out / "recordings.csv", index=False)
+    if not frames:
+        raise ValueError("No valid runs. Check recordings.csv")
+    meta = pd.concat(frames, ignore_index=True)
+    meta.groupby("release").agg(
+        subjects=("subject", "nunique"), trials=("rt", "size")
+    ).to_csv(out / "counts.csv")
+    if set(meta.release) != set(releases) or (report.status == "error").mean() > 0.1:
+        raise ValueError(
+            "Missing release or >10% recording errors. Inspect recordings.csv."
+        )
+    return sequences(meta, np.concatenate(arrays)), report

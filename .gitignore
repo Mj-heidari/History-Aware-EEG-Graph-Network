@@ -5,3 +5,7 @@ __pycache__/
 *.npz
 *.bdf
 *.tsv
+*.pt
+*.joblib
+*.csv
+.venv/
