@@ -78,6 +78,12 @@ def execute(locked=False):
     keep &= meta.subject.isin(counts[counts >= MIN_TRIALS].index).to_numpy()
     meta = meta.loc[keep].reset_index(drop=True)
     x, mask, b = x[keep], mask[keep], b[keep]
+    if not mask[:, -2:].all() or not np.isfinite(b).all():
+        raise ValueError(
+            "Current EEG, previous EEG and finite behavioral inputs required"
+        )
+    if meta.groupby("subject").release.nunique().max() > 1:
+        raise ValueError("Participant appears in multiple releases")
     groups = meta.subject.to_numpy()
     y = np.log(meta.rt.to_numpy())
     if locked:
@@ -138,6 +144,7 @@ def execute(locked=False):
         1
         / meta.subject.iloc[test].map(meta.subject.iloc[test].value_counts()).to_numpy()
     )
+    parameters = {}
     for name in MODELS:
         means, vars_ = [], []
         for seed in SEEDS:
@@ -160,6 +167,7 @@ def execute(locked=False):
             model.load_state_dict(
                 torch.load(path, map_location=DEVICE, weights_only=True)
             )
+            parameters[name] = sum(p.numel() for p in model.parameters())
             result = predict(model, data, ids)
             means.append(base[test] + result[:, 0])
             vars_.append(np.exp(result[:, 1].clip(-7, 2)))
@@ -171,6 +179,9 @@ def execute(locked=False):
     pd.DataFrame(seed_metrics, columns=["model", "seed", "macro_mae"]).to_csv(
         out / "seeds.csv", index=False
     )
+    pd.Series(parameters, name="parameters").rename_axis("model").to_csv(
+        out / "parameters.csv"
+    )
     report(meta.iloc[test], preds, variances, out)
     if not locked:
         pd.DataFrame(
@@ -180,10 +191,13 @@ def execute(locked=False):
             dev / "baselines.joblib",
             dev / "split.csv",
             dev / "recordings.csv",
-            *dev.glob("*.pt"),
+            *(dev / f"{m}_{s}.pt" for m in MODELS for s in SEEDS),
         ]
         cfg = dict(
             signature=signature(),
+            proposed="ms_graph",
+            original_primary="graph_change",
+            models=MODELS,
             files={p.name: digest(p) for p in files},
             subjects=sorted(set(audit.subject)),
             hashes=audit.eeg_hash.dropna().tolist(),

@@ -3,6 +3,7 @@
 import torch
 from torch import nn
 import numpy as np
+from multiscale import MultiScaleGraph
 
 MODELS = (
     "behavior",
@@ -11,6 +12,9 @@ MODELS = (
     "graph_current",
     "graph_history",
     "graph_change",
+    "ms_current",
+    "ms_uniform",
+    "ms_graph",
 )
 D = 32
 
@@ -18,12 +22,16 @@ D = 32
 class Residual(nn.Module):
     def __init__(self, kind):
         super().__init__()
+        if kind not in MODELS:
+            raise ValueError(kind)
         self.kind = kind
         self.beh = nn.Sequential(nn.Linear(8, D), nn.GELU(), nn.Linear(D, D))
         self.head = nn.Sequential(
             nn.Linear(2 * D, D), nn.GELU(), nn.Dropout(0.15), nn.Linear(D, 2)
         )
-        if kind == "flat_mlp":
+        if kind.startswith("ms_"):
+            self.eeg = MultiScaleGraph(kind, D)
+        elif kind == "flat_mlp":
             self.flat = nn.Sequential(nn.Linear(30, 64), nn.GELU(), nn.Linear(64, D))
         elif kind == "gru":
             self.cell = nn.GRUCell(30, D)
@@ -43,7 +51,9 @@ class Residual(nn.Module):
     def forward(self, x, valid, b):
         h = self.beh(b)
         z = torch.zeros_like(h)
-        if self.kind == "flat_mlp":
+        if self.kind.startswith("ms_"):
+            z = self.eeg(x, valid, h)
+        elif self.kind == "flat_mlp":
             z = self.flat(x[:, -1].flatten(1))
         elif self.kind == "gru":
             for j in range(x.size(1)):
@@ -103,6 +113,10 @@ def train(kind, seed, data, train_ids, val_ids, residual, weights, epochs, path)
             opt.step()
         err = predict(model, data, val_ids)[:, 0] - residual[val_ids].cpu().numpy()
         score = np.average(abs(err), weights=weights)
+        if not np.isfinite(score):
+            raise FloatingPointError(
+                f"Nonfinite validation score in {kind} epoch {epoch}"
+            )
         curve.append((kind, seed, epoch, score))
         if score < best - 1e-6:
             best, chosen = score, epoch

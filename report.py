@@ -61,17 +61,43 @@ def report(frame, preds, variances, out):
     pd.DataFrame([dict(delta_mae=d.mean(), low=lo, high=hi)]).to_csv(
         out / "history_minus_current.csv", index=False
     )
+    contrasts = []
+    for metric in ("mae", "mae_ms"):
+        wide = scores[metric].unstack("model")
+        for model in ("ms_graph", "graph_change", "graph_history"):
+            for control in wide.columns:
+                if model == control:
+                    continue
+                delta = (wide[model] - wide[control]).to_numpy()
+                lo, hi = np.quantile(delta[idx].mean(axis=1), [0.025, 0.975])
+                contrasts.append(
+                    dict(
+                        model=model,
+                        control=control,
+                        metric=metric,
+                        delta=delta.mean(),
+                        low=lo,
+                        high=hi,
+                        fraction_improved=(delta < 0).mean(),
+                    )
+                )
+    comparisons = pd.DataFrame(contrasts)
+    comparisons.to_csv(out / "contrasts.csv", index=False)
+    diff = comparisons.query("model == 'ms_graph' and metric == 'mae_ms'").sort_values(
+        "delta"
+    )
+    table = table.sort_values("mae_ms", ascending=False)
     fig, ax = plt.subplots(1, 2, figsize=(11, 4.6), layout="constrained")
     ax[0].barh(
         table.index,
         table.mae_ms,
-        color=["#bd5429" if n == "graph_change" else "#245c77" for n in table.index],
+        color=["#bd5429" if n == "ms_graph" else "#245c77" for n in table.index],
     )
     ax[0].set_xlabel("Mean participant MAE (ms)")
     ax[1].axvline(0, color="gray", ls="--")
     ax[1].hlines(diff.control, diff.low, diff.high, color="#245c77")
-    ax[1].scatter(diff.delta_mae, diff.control, color="#bd5429")
-    ax[1].set_xlabel("Change model minus control MAE (log seconds)")
+    ax[1].scatter(diff.delta, diff.control, color="#bd5429")
+    ax[1].set_xlabel("Multiscale graph − control MAE (ms), 95% paired CI")
     for a in ax:
         a.spines[["top", "right"]].set_visible(False)
     for ext in ["pdf", "png", "svg"]:

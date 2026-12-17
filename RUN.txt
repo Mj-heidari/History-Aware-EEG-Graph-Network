@@ -23,7 +23,7 @@ For a new study, use a separate project directory. Repeated use of the same
 test participants for tuning invalidates a confirmatory holdout claim.
 
 metrics.csv         Equal participant weights, with pooled_mae as an exception
-paired.csv          Proposed model minus each comparator, log RT MAE
+paired.csv          graph_change minus each comparator, log RT MAE
 history_minus_current.csv   History effect without the change gate
 participants.csv    Per-person errors and analyzed trial counts
 predictions.csv     Trial-level log RT predictions and past-centered deviations
@@ -33,4 +33,9 @@ comparison.pdf, .svg, .png   Error and paired interval plots
 development/learning_curves.csv   Validation trajectories
 development/freeze.json           Run settings, hashes and software versions
 
-The original manifest converter and positional CLI stages are retired.
+V3 uses a separate output directory inside the extracted project. Keep the
+original V2 folder intact. V2 checkpoints cannot be substituted for V3.
+check_models.py runs local regression tests without opening the dataset.
+contrasts.csv compares ms_graph, graph_change and graph_history with all
+other models in both units. Negative delta favors the first named model.
+parameters.csv contains trainable neural parameter counts.

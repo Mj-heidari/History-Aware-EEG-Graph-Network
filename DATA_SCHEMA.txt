@@ -37,21 +37,43 @@ flat_mlp encodes the current 30 EEG features. gru processes up to 11 windows.
 graph_current uses a single window. graph_history adds ten masked prior windows.
 All graph variants use regional embeddings, four attention heads, a learned
 directed additive edge bias, feedforward layers, residuals and normalization.
-The current query pools time tokens with learned lag embeddings.
+The original graph family pools time tokens with learned lag embeddings.
 graph_change adds a behavior-gated difference between the current region-pooled
 embedding and its available past mean before normalization. This is a proposed
 model component. The gates and attention weights have no causal interpretation.
 
-All six neural models minimize Gaussian residual negative log likelihood with
+All nine neural models minimize Gaussian residual negative log likelihood with
 AdamW, up to 60 epochs and patience 10. Three seed means are averaged on the
 log scale. Variance combines mean predicted variance and between-seed variance.
 NLL omits no Gaussian constant in reporting. Coverage uses a moment-matched
 normal 90% interval. Baseline uncertainty fields are blank. Millisecond errors
 use exponentiated log point estimates. RMSE is calculated per person then averaged.
 
-Primary contrast is graph_change minus behavior in participant mean log MAE.
+Original primary contrast is graph_change minus behavior in participant mean log MAE.
 Secondary contrasts include graph_history minus graph_current for the history
 effect and graph_change minus graph_history for the gate. Negative favors the
 first model. Intervals are paired 95% percentiles from 5000 participant bootstrap
 draws conditional on fitted models. Secondary comparisons are exploratory with
 no multiplicity adjustment. Report all models even if a baseline wins.
+
+V3 extension | Behavior-conditioned multiscale graph transformer
+
+The proposed ms_graph was designed after examining V2 development results.
+The original comparison remains separately identifiable. V3 comparisons are
+exploratory on development participants. The shared behavioral encoder and
+Gaussian residual head match the original behavior model.
+
+Two stacked 4-head graph transformer blocks with separate 6 x 6 edge biases
+encode each retained window. Attention pooling across regions gives a 32-vector.
+The concatenation of the current vector and behavior embedding forms a query.
+Shared cross-attention retrieves contexts from the last 3 and last 10 available
+prior windows, with learned offsets on keys only. Padding is excluded.
+A shared bias-free linear projection and GELU encode current minus each context.
+A 128 to 32 to 96 MLP sees behavior, current and both change vectors. Softmax
+over three paths per feature mixes current and both differences. LayerNorm
+precedes concatenation with the behavioral embedding for the residual head.
+
+ms_current omits history retrieval and keeps the two-block spatial encoder.
+ms_uniform replaces the feature-wise gate with a fixed equal average.
+ms_graph minus ms_uniform isolates adaptive mixing. ms_graph minus ms_current
+tests the whole history branch. ms_graph minus behavior tests added EEG.
