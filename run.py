@@ -14,7 +14,8 @@ from sklearn.preprocessing import StandardScaler
 from hbn_io import dataset, digest
 from rt_pipeline import crossfit_behavior, REGIONS
 from models import MODELS, Residual, train, predict
-from report import report
+from report import report, spectral_summary
+from objectives import RANK_WEIGHT, TEMPERATURE
 
 ROOT = Path(r"D:\EEG_Dataset\HBN_100Hz")
 OUTPUT = Path(__file__).resolve().parent / "outputs"
@@ -145,6 +146,14 @@ def execute(locked=False):
         / meta.subject.iloc[test].map(meta.subject.iloc[test].value_counts()).to_numpy()
     )
     parameters = {}
+    if not locked:
+        runs = meta.groupby(["release", "subject", "run"]).ngroup().to_numpy()
+        ranking = (
+            torch.as_tensor(runs, device=DEVICE),
+            torch.as_tensor(base - b[:, 0], dtype=torch.float32, device=DEVICE),
+            torch.as_tensor(y - b[:, 0], dtype=torch.float32, device=DEVICE),
+        )
+    attention = []
     for name in MODELS:
         means, vars_ = [], []
         for seed in SEEDS:
@@ -161,6 +170,7 @@ def execute(locked=False):
                         weights,
                         EPOCHS,
                         path,
+                        ranking,
                     )
                 )
             model = Residual(name).to(DEVICE)
@@ -169,6 +179,15 @@ def execute(locked=False):
             )
             parameters[name] = sum(p.numel() for p in model.parameters())
             result = predict(model, data, ids)
+            if name == "ms_spectral_rank":
+                with torch.no_grad():
+                    attention.append(
+                        torch.cat(
+                            [model.eeg.spectral(data[0][i, -1]) for i in ids.split(256)]
+                        )
+                        .cpu()
+                        .numpy()
+                    )
             means.append(base[test] + result[:, 0])
             vars_.append(np.exp(result[:, 1].clip(-7, 2)))
             seed_metrics.append(
@@ -182,6 +201,7 @@ def execute(locked=False):
     pd.Series(parameters, name="parameters").rename_axis("model").to_csv(
         out / "parameters.csv"
     )
+    spectral_summary(np.mean(attention, axis=0), groups[test], list(REGIONS), out)
     report(meta.iloc[test], preds, variances, out)
     if not locked:
         pd.DataFrame(
@@ -195,7 +215,9 @@ def execute(locked=False):
         ]
         cfg = dict(
             signature=signature(),
-            proposed="ms_graph",
+            proposed="ms_spectral_rank",
+            rank_weight=RANK_WEIGHT,
+            temperature=TEMPERATURE,
             original_primary="graph_change",
             models=MODELS,
             files={p.name: digest(p) for p in files},

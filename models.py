@@ -3,7 +3,9 @@
 import torch
 from torch import nn
 import numpy as np
+from sequence_models import SEQUENCE_MODELS
 from multiscale import MultiScaleGraph
+from objectives import RANK_WEIGHT, pair_loss
 
 MODELS = (
     "behavior",
@@ -15,6 +17,11 @@ MODELS = (
     "ms_current",
     "ms_uniform",
     "ms_graph",
+    "behavior_rank",
+    "ms_spectral",
+    "ms_rank",
+    "ms_spectral_rank",
+    *SEQUENCE_MODELS,
 )
 D = 32
 
@@ -29,7 +36,9 @@ class Residual(nn.Module):
         self.head = nn.Sequential(
             nn.Linear(2 * D, D), nn.GELU(), nn.Dropout(0.15), nn.Linear(D, 2)
         )
-        if kind.startswith("ms_"):
+        if kind in SEQUENCE_MODELS:
+            self.sequence = SEQUENCE_MODELS[kind](D)
+        elif kind.startswith("ms_"):
             self.eeg = MultiScaleGraph(kind, D)
         elif kind == "flat_mlp":
             self.flat = nn.Sequential(nn.Linear(30, 64), nn.GELU(), nn.Linear(64, D))
@@ -51,7 +60,9 @@ class Residual(nn.Module):
     def forward(self, x, valid, b):
         h = self.beh(b)
         z = torch.zeros_like(h)
-        if self.kind.startswith("ms_"):
+        if self.kind in SEQUENCE_MODELS:
+            z = self.sequence(x, valid)
+        elif self.kind.startswith("ms_"):
             z = self.eeg(x, valid, h)
         elif self.kind == "flat_mlp":
             z = self.flat(x[:, -1].flatten(1))
@@ -94,7 +105,9 @@ def predict(model, data, ids):
         )
 
 
-def train(kind, seed, data, train_ids, val_ids, residual, weights, epochs, path):
+def train(
+    kind, seed, data, train_ids, val_ids, residual, weights, epochs, path, ranking
+):
     torch.manual_seed(seed)
     model = Residual(kind).to(residual.device)
     opt = torch.optim.AdamW(model.parameters(), lr=0.001, weight_decay=0.001)
@@ -107,6 +120,11 @@ def train(kind, seed, data, train_ids, val_ids, residual, weights, epochs, path)
             mu, lv = model(*(v[idx] for v in data)).unbind(1)
             lv = lv.clamp(-7, 2)
             loss = ((residual[idx] - mu).square() * torch.exp(-lv) + lv).mean() / 2
+            if kind.endswith("_rank"):
+                runs, offset_deviation, true_deviation = ranking
+                loss = loss + RANK_WEIGHT * pair_loss(
+                    offset_deviation[idx] + mu, true_deviation[idx], runs[idx]
+                )
             opt.zero_grad(set_to_none=True)
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)

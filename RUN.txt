@@ -33,9 +33,14 @@ comparison.pdf, .svg, .png   Error and paired interval plots
 development/learning_curves.csv   Validation trajectories
 development/freeze.json           Run settings, hashes and software versions
 
-V3 uses a separate output directory inside the extracted project. Keep the
-original V2 folder intact. V2 checkpoints cannot be substituted for V3.
-check_models.py runs local regression tests without opening the dataset.
-contrasts.csv compares ms_graph, graph_change and graph_history with all
-other models in both units. Negative delta favors the first named model.
-parameters.csv contains trainable neural parameter counts.
+V4 uses its own outputs folder. Keep previous versions separate. Do not mix
+checkpoints or repeat a holdout after reviewing its performance in another version.
+check_models.py runs CPU regression tests without opening the dataset.
+The 20 models include 16 neural architectures or training variants, each run
+with three seeds. The default development experiment trains 48 checkpoints.
+parameters.csv          Trainable parameter counts
+contrasts.csv           Paired error differences in log RT and milliseconds
+ordering.csv            Participant-averaged concordance and paired differences
+participant_ordering.csv  Per-person concordance and number of pairs
+spectral_attention.csv  Current-window mean weights from ms_spectral_rank
+spectral_attention.svg, .pdf, .png  Regional feature-weight figures

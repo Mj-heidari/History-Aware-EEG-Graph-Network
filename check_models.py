@@ -20,6 +20,16 @@ def check():
     torch.set_num_threads(2)
     torch.manual_seed(2026)
     torch.backends.mha.set_fastpath_enabled(False)
+    from objectives import pair_loss
+    from multiscale import SpectralAttention
+
+    r = torch.tensor([1, 1, 2])
+    y = torch.tensor([0.3, -0.2, 0.8])
+    assert pair_loss(y, y, r) < pair_loss(-y, y, r)
+    assert pair_loss(y, y, torch.arange(3)) == 0
+    assert pair_loss(y, y * 0, r) == 0
+    a = SpectralAttention()(torch.randn(3, 11, 6, 5))
+    torch.testing.assert_close(a, torch.full_like(a, 0.2))
     test_history_never_uses_future_rt()
     test_run_boundary_resets_history()
     test_trial_alignment_and_final_trial()
@@ -43,7 +53,13 @@ def check():
             torch.testing.assert_close(model(changed, valid, b), baseline)
             changed[:, :-1] = torch.randn_like(changed[:, :-1])
             after = model(changed, valid, b)
-            if name in ("behavior", "flat_mlp", "graph_current", "ms_current"):
+            if name in (
+                "behavior",
+                "behavior_rank",
+                "flat_mlp",
+                "graph_current",
+                "ms_current",
+            ):
                 torch.testing.assert_close(after, baseline)
             else:
                 assert not torch.allclose(after, baseline)

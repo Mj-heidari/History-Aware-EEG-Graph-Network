@@ -16,6 +16,23 @@ class GraphBlock(nn.Module):
         return self.layer(nodes, src_mask=self.bias)
 
 
+class SpectralAttention(nn.Module):
+    """Contextual five-way feature weights at each region and time point."""
+
+    def __init__(self):
+        super().__init__()
+        self.score = nn.Sequential(nn.Linear(10, 16), nn.GELU(), nn.Linear(16, 5))
+        self.region_bias = nn.Parameter(torch.zeros(6, 5))
+        # Equal attention initially reproduces the unweighted input.
+        nn.init.zeros_(self.score[-1].weight)
+        nn.init.zeros_(self.score[-1].bias)
+
+    def forward(self, x):
+        context = x.mean(dim=-2, keepdim=True).expand_as(x)
+        scores = self.score(torch.cat([x, context], dim=-1))
+        return (scores + self.region_bias).softmax(dim=-1)
+
+
 class MultiScaleGraph(nn.Module):
     """Output one EEG vector per trial. All lags refer to retained trials in the same run."""
 
@@ -34,12 +51,17 @@ class MultiScaleGraph(nn.Module):
             self.query = nn.Linear(2 * width, width)
             self.retrieval = nn.MultiheadAttention(width, 4, batch_first=True)
             self.change = nn.Sequential(nn.Linear(width, width, bias=False), nn.GELU())
-            if variant == "ms_graph":
+            if variant != "ms_uniform":
                 self.gate = nn.Sequential(
                     nn.Linear(4 * width, width), nn.GELU(), nn.Linear(width, 3 * width)
                 )
 
+        if variant in ("ms_spectral", "ms_spectral_rank"):
+            self.spectral = SpectralAttention()
+
     def forward(self, x, valid, behavior):
+        if hasattr(self, "spectral"):
+            x = x * (5.0 * self.spectral(x))
         if self.variant == "ms_current":
             x = x[:, -1:]
         n, t = x.shape[:2]
@@ -66,7 +88,7 @@ class MultiScaleGraph(nn.Module):
             )[0][:, 0]
             deltas.append(self.change(current - context))
         paths = torch.stack([current, *deltas], dim=1)
-        if self.variant == "ms_graph":
+        if self.variant != "ms_uniform":
             logits = self.gate(torch.cat([behavior, current, *deltas], dim=-1))
             mixed = (paths * logits.reshape_as(paths).softmax(dim=1)).sum(dim=1)
         else:

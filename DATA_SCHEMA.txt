@@ -42,7 +42,7 @@ graph_change adds a behavior-gated difference between the current region-pooled
 embedding and its available past mean before normalization. This is a proposed
 model component. The gates and attention weights have no causal interpretation.
 
-All nine neural models minimize Gaussian residual negative log likelihood with
+All 16 neural models use Gaussian residual negative log likelihood with
 AdamW, up to 60 epochs and patience 10. Three seed means are averaged on the
 log scale. Variance combines mean predicted variance and between-seed variance.
 NLL omits no Gaussian constant in reporting. Coverage uses a moment-matched
@@ -77,3 +77,47 @@ ms_current omits history retrieval and keeps the two-block spatial encoder.
 ms_uniform replaces the feature-wise gate with a fixed equal average.
 ms_graph minus ms_uniform isolates adaptive mixing. ms_graph minus ms_current
 tests the whole history branch. ms_graph minus behavior tests added EEG.
+
+V4 | Spectral attention and within-run ordering
+
+Twenty models share the same eligibility rules. V4 is a development-informed
+extension of V3. Its exploratory candidate is ms_spectral_rank.
+
+At each window a shared 10-16-5 network receives each region's standardized
+five features concatenated with their five across-region means. Region biases
+are added before softmax across features. Multiplying inputs by five times
+the weights gives identity scaling at the uniform initialization. The features
+overlap in frequency. Weights describe model behavior, not causal importance.
+Reported weights summarize the current window over seeds, then trials within
+each participant, then participants. All displayed architecture bars are schematic.
+
+The suffix _rank adds a logistic order loss weighted 0.05. It uses unordered
+pairs in the same mini-batch, participant, release and run, excluding ties.
+The signed predicted log deviation difference is divided by 0.20 before the
+negative softplus argument. No pairs means zero auxiliary loss. Both predicted
+and observed deviations use each trial's own prior median. No pair information
+enters inference. MAE remains the early stopping criterion. The two constants
+are design choices, not estimates of optimal hyperparameters.
+
+Compare ms_graph, ms_spectral, ms_rank and ms_spectral_rank as a two-by-two
+design. Compare the full candidate with behavior_rank for incremental EEG
+under a matched objective. Contrast the full model with ridge for an additional
+behavioral reference. Ordering is exploratory. For each person pool all within-run
+pairs with unequal observed deviations, assign half credit to predicted ties,
+then average participant scores. Exclude people with no evaluable pairs.
+Positive ordering differences favor the full candidate. Differences in MAE
+favor the full candidate when negative. Pair counts are not sample sizes for
+inference. The paired bootstrap resamples people, conditional on fitted models.
+
+Non-graph alternatives use the same head, behavioral offset and ranking loss.
+These short-history adaptations are trained from scratch.
+inverted_rank encodes 30 feature histories as variable tokens, each containing
+11 observations and 11 validity flags, followed by self-attention and pooling.
+Reference: Liu et al., iTransformer, ICLR 2024, arXiv:2310.06625.
+patch_rank encodes five overlapping three-trial patches at stride two with a
+shared channel-independent transformer. A projection combines final tokens.
+Reference: Nie et al., PatchTST, ICLR 2023, arXiv:2211.14730.
+selective_rank uses a causal depthwise convolution and input-dependent write,
+read and step parameters for eight diagonal states per channel. This compact
+Mamba-inspired model has its own recurrence and no external kernel dependency.
+Reference: Gu and Dao, Mamba, arXiv:2312.00752.
