@@ -2,9 +2,6 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from scipy.signal import butter, sosfiltfilt, welch
-from sklearn.linear_model import Ridge
-from sklearn.model_selection import GroupKFold
-from sklearn.preprocessing import StandardScaler
 
 BANDS = ((4.0, 8.0), (8.0, 13.0), (13.0, 30.0))
 # Fixed EGI GSN 200 sensor groups, checked against the net channel map.
@@ -27,8 +24,7 @@ def spectral_features(
 ) -> np.ndarray:
     """Return six regional vectors of log band power plus two stimulus frequencies.
 
-    Flicker frequencies are intentionally not hard-coded: the caller must supply
-    verified frequencies in the manifest or omit those two features.
+    Append five late-minus-early changes using the HBN frequency ranges.
     """
     if signal.ndim != 2 or signal.shape[0] != len(names):
         raise ValueError("EEG must be channels by samples with matching channel names")
@@ -58,6 +54,17 @@ def spectral_features(
                 mask = np.abs(freqs - f) <= 1.0
                 powers.append(np.log10(np.maximum(np.mean(psd[idx][:, mask]), 1e-20)))
         out.append(powers)
+    # Compare successive seconds inside the same pre-target window.
+    # These are descriptive temporal changes, not post-target samples.
+    if signal.shape[1] != 200 or sfreq != 100:
+        raise ValueError("V5 expects 200 samples at 100 Hz")
+    f, p = welch(signal.reshape(len(names), 2, 100), fs=sfreq, nperseg=100, axis=-1)
+    ranges = [(4, 8), (8, 13), (13, 30), (19, 22), (24, 27)]
+    for row, members in zip(out, REGIONS.values()):
+        idx = [lookup[n.casefold()] for n in members if n.casefold() in lookup]
+        for lo, hi in ranges:
+            power = p[idx][:, :, (f >= lo) & (f < hi)].mean(axis=(0, 2))
+            row.append(float(np.diff(np.log10(power.clip(min=1e-20)))[0]))
     return np.asarray(out, dtype=np.float32)
 
 
@@ -122,17 +129,3 @@ def sequences(meta: pd.DataFrame, features: np.ndarray, history: int = 10):
                 np.log1p(float(m.onset.iloc[i]) - float(m.onset.iloc[ids[0]])),
             ]
     return m, seq, mask, beh
-
-
-def crossfit_behavior(b: np.ndarray, y: np.ndarray, groups: np.ndarray, folds: int = 5):
-    n = min(folds, len(np.unique(groups)))
-    if n < 2:
-        raise ValueError("Need at least two development subjects for cross-fitting")
-    oof = np.empty(len(y))
-    for train, test in GroupKFold(n_splits=n).split(b, y, groups):
-        scaler = StandardScaler().fit(b[train])
-        model = Ridge(alpha=10.0).fit(scaler.transform(b[train]), y[train])
-        oof[test] = model.predict(scaler.transform(b[test]))
-    scaler = StandardScaler().fit(b)
-    model = Ridge(alpha=10.0).fit(scaler.transform(b), y)
-    return oof, scaler, model

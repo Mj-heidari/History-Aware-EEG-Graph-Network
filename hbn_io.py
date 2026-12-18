@@ -14,7 +14,7 @@ import pandas as pd
 
 from rt_pipeline import REGIONS, spectral_features, sequences
 
-RELEASES = ("R4", "R5", "R7", "R9")
+RELEASES = ("R4", "R5", "R7")
 FREQUENCIES = (20.0, 25.0)
 RECORDING = re.compile(
     r"^(?P<subject>sub-[^_]+)_task-contrastChangeDetection"

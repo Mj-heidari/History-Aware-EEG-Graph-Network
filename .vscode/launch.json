@@ -1,3 +1,0 @@
-{"version":"0.2.0","configurations":[
-{"name":"1. Develop on R4, R5, R7","type":"debugpy","request":"launch","program":"${workspaceFolder}/run.py","console":"integratedTerminal"},
-{"name":"2. Evaluate frozen models on R9","type":"debugpy","request":"launch","program":"${workspaceFolder}/evaluate_r9.py","console":"integratedTerminal"}]}

@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180mm" height="90mm" viewBox="0 0 1600 800" role="img"><title>EEG and response memory for reaction-time prediction</title><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 0 8Z" fill="#33465b"/></marker></defs><rect width="1600" height="800" fill="white"/>
+<rect x="20" y="22" width="422" height="494" rx="12" fill="#f1f6fc" stroke="#22588B" stroke-width="2"/>
+<text x="231.0" y="69" text-anchor="middle" fill="#22588B" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="29">A   Pre-change EEG</text>
+<path d="M38 94 h386" stroke="#22588B" stroke-width="2" fill="none" />
+<rect x="502" y="22" width="565" height="494" rx="12" fill="#edf8f5" stroke="#006B66" stroke-width="2"/>
+<text x="784.5" y="69" text-anchor="middle" fill="#006B66" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="29">B   Within-run memory</text>
+<path d="M520 94 h529" stroke="#006B66" stroke-width="2" fill="none" />
+<rect x="1127" y="22" width="453" height="494" rx="12" fill="#f6f3fb" stroke="#60458C" stroke-width="2"/>
+<text x="1353.5" y="69" text-anchor="middle" fill="#60458C" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="29">C   Residual forecast</text>
+<path d="M1145 94 h417" stroke="#60458C" stroke-width="2" fill="none" />
+<text x="231" y="144" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="26">6 regions × 10 features</text>
+<text x="231" y="192" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="24">5 spectral powers over 2 s</text>
+<text x="231" y="232" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="24">5 late − early changes</text>
+<path d="M231 302 L136 302" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M326 302 L136 302" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M326 302 L231 302" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M136 383 L136 302" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M136 383 L231 302" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M136 383 L326 302" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M231 383 L136 302" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M231 383 L231 302" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M231 383 L326 302" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M231 383 L136 383" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M326 383 L136 302" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M326 383 L231 302" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M326 383 L326 302" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M326 383 L136 383" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<path d="M326 383 L231 383" stroke="#6995b8" stroke-width="1.8" fill="none" />
+<circle cx="136" cy="302" r="12" fill="#22588B"/>
+<circle cx="231" cy="302" r="12" fill="#22588B"/>
+<circle cx="326" cy="302" r="12" fill="#22588B"/>
+<circle cx="136" cy="383" r="12" fill="#22588B"/>
+<circle cx="231" cy="383" r="12" fill="#22588B"/>
+<circle cx="326" cy="383" r="12" fill="#22588B"/>
+<text x="231" y="448" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="25">4-head graph transformer</text>
+<text x="231" y="486" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="23">Attention pooling → 32 values</text>
+<text x="784" y="142" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="26">Up to 10 earlier trials</text>
+<text x="612" y="187" text-anchor="middle" fill="#40566b" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="23">t − 3</text>
+<rect x="532" y="206" width="160" height="52" rx="7" fill="white" stroke="#006B66" stroke-width="2"/>
+<text x="612" y="240" text-anchor="middle" fill="#006B66" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="23">EEG</text>
+<path d="M612 258 v28" stroke="#40566b" stroke-width="3" fill="none" />
+<rect x="532" y="286" width="160" height="52" rx="7" fill="white" stroke="#904510" stroke-width="2"/>
+<text x="612" y="321" text-anchor="middle" fill="#904510" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="22">Response</text>
+<text x="784" y="187" text-anchor="middle" fill="#40566b" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="23">t − 2</text>
+<rect x="704" y="206" width="160" height="52" rx="7" fill="white" stroke="#006B66" stroke-width="2"/>
+<text x="784" y="240" text-anchor="middle" fill="#006B66" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="23">EEG</text>
+<path d="M784 258 v28" stroke="#40566b" stroke-width="3" fill="none" />
+<rect x="704" y="286" width="160" height="52" rx="7" fill="white" stroke="#904510" stroke-width="2"/>
+<text x="784" y="321" text-anchor="middle" fill="#904510" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="22">Response</text>
+<text x="956" y="187" text-anchor="middle" fill="#40566b" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="23">t − 1</text>
+<rect x="876" y="206" width="160" height="52" rx="7" fill="white" stroke="#006B66" stroke-width="2"/>
+<text x="956" y="240" text-anchor="middle" fill="#006B66" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="23">EEG</text>
+<path d="M956 258 v28" stroke="#40566b" stroke-width="3" fill="none" />
+<rect x="876" y="286" width="160" height="52" rx="7" fill="white" stroke="#904510" stroke-width="2"/>
+<text x="956" y="321" text-anchor="middle" fill="#904510" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="22">Response</text>
+<text x="784" y="383" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="23">Log RT, correctness and elapsed lag</text>
+<text x="784" y="440" text-anchor="middle" fill="#006B66" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="24">Query = current EEG + behavior</text>
+<text x="784" y="482" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="24">4-head attention over valid pairs</text>
+<text x="1353" y="154" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="25">Behavior + current EEG</text>
+<text x="1353" y="191" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="25">+ retrieved context</text>
+<path d="M1353 210 v43" stroke="#33465b" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+<rect x="1170" y="256" width="366" height="78" rx="12" fill="white" stroke="#60458C" stroke-width="2"/>
+<text x="1353" y="303" text-anchor="middle" fill="#60458C" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="29">96 → 32 → 1</text>
+<path d="M1353 334 v50" stroke="#33465b" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+<text x="1353" y="419" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="24">Log RT = offset + correction</text>
+<text x="1353" y="476" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="23">Average across three seeds</text>
+<path d="M442 267 h57" stroke="#33465b" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+<path d="M1067 267 h57" stroke="#33465b" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+<rect x="20" y="582" width="1560" height="194" rx="12" fill="#fff6eb" stroke="#904510" stroke-width="2"/>
+<text x="222" y="647" text-anchor="middle" fill="#904510" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="27">D   Prior behavior</text>
+<text x="222" y="698" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="25">19 predictors</text>
+<path d="M428 610 v142" stroke="#904510" stroke-width="2" fill="none" />
+<text x="773" y="647" text-anchor="middle" fill="#904510" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="25">Behavior embedding</text>
+<text x="773" y="692" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="23">Features + offset → 32 values</text>
+<text x="773" y="732" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="22">Prior outcomes feed the memory</text>
+<path d="M1067 610 v142" stroke="#904510" stroke-width="2" fill="none" />
+<text x="1321" y="647" text-anchor="middle" fill="#904510" font-family="DejaVu Sans, sans-serif" font-weight="700" font-size="26">Median regression</text>
+<text x="1321" y="692" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="24">Cross-fitted tree offset</text>
+<text x="1321" y="732" text-anchor="middle" fill="#172F49" font-family="DejaVu Sans, sans-serif" font-weight="400" font-size="22">Absolute-error objective</text>
+<path d="M785 582 V519" stroke="#33465b" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+<path d="M1353 582 V519" stroke="#33465b" stroke-width="3" fill="none" marker-end="url(#arrow)"/>
+</svg>
