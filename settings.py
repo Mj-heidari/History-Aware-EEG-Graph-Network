@@ -1,6 +1,7 @@
+from os import environ
 from pathlib import Path
 
-ROOT = Path(r"D:\EEG_Dataset\HBN_100Hz")
+ROOT = Path(environ.get("HBN_ROOT", r"D:\EEG_Dataset\HBN_100Hz"))
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "outputs"
 RELEASES = ("R4", "R5", "R7")
