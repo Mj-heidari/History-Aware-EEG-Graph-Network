@@ -12,10 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from rt_pipeline import REGIONS, spectral_features, sequences
-
 RELEASES = ("R4", "R5", "R7")
-FREQUENCIES = (20.0, 25.0)
 RECORDING = re.compile(
     r"^(?P<subject>sub-[^_]+)_task-contrastChangeDetection"
     r"(?:_run-(?P<run>\d+))?_eeg\.bdf$",
@@ -142,9 +139,18 @@ def trial_table(
             stimulus.value == "right_target" and response.value == "right_buttonPress"
         )
         rows.append(
-            (float(stimulus.onset), rt, int(correct), stimulus.value, response.value)
+            (
+                float(stimulus.onset),
+                rt,
+                int(correct),
+                stimulus.value,
+                response.value,
+                float(stimulus.onset - start),
+            )
         )
-    table = pd.DataFrame(rows, columns=["onset", "rt", "correct", "target", "response"])
+    table = pd.DataFrame(
+        rows, columns=["onset", "rt", "correct", "target", "response", "foreperiod"]
+    )
     if not table.empty and table.onset.duplicated().any():
         raise ValueError("Duplicate stimulus anchors in events.tsv")
     audit = {
@@ -155,115 +161,3 @@ def trial_table(
         "ambiguous_target_intervals": ambiguous,
     }
     return table, audit
-
-
-def extract(r):
-    trials, audit = trial_table(
-        pd.read_csv(r["events"], sep="\t"), min_rt=0.15, max_rt=2.4
-    )
-    if trials.empty:
-        return [], [], audit
-    names = [n for region in REGIONS.values() for n in region]
-    if r["channels"].exists():
-        table = pd.read_csv(r["channels"], sep="\t")
-        if "status" in table:
-            bad = set(table.loc[table.status.str.lower() == "bad", "name"])
-            names = [n for n in names if n not in bad]
-    rows, features = [], []
-    with mne.io.read_raw_bdf(r["eeg"], preload=False, verbose="ERROR") as raw:
-        if abs(raw.info["sfreq"] - 100) > 1e-5:
-            raise ValueError("Expected 100 Hz")
-        lookup = {
-            re.sub(r"^EEG\s*", "", name.strip().upper()): i
-            for i, name in enumerate(raw.ch_names)
-        }
-        picks = [lookup[n] for n in names]
-        for t in trials.itertuples():
-            stop = int(np.floor(t.onset * 100 + 1e-8))
-            if stop < 200 or stop > raw.n_times:
-                continue
-            signal = raw.get_data(picks=picks, start=stop - 200, stop=stop)
-            if not np.isfinite(signal).all() or not np.ptp(signal, axis=1).any():
-                continue
-            features.append(spectral_features(signal, 100, names, FREQUENCIES))
-            rows.append([t.onset, t.rt, t.correct])
-    return rows, features, dict(audit, sensors=",".join(names))
-
-
-def dataset(root, out, releases, blocked=(), hashes=()):
-    records = discover(root, releases)
-    cache = out.parent / "cache"
-    cache.mkdir(exist_ok=True)
-    audit, frames, arrays = [], [], []
-    seen = set(hashes)
-    for i, r in enumerate(records, 1):
-        a = {k: str(v) for k, v in r.items()}
-        audit.append(a)
-        if r["subject"] in blocked or r["availability"] not in ("available", "unknown"):
-            a["status"] = "overlap" if r["subject"] in blocked else "quality"
-            continue
-        try:
-            for field in ("eeg", "events", "channels", "sidecar"):
-                path = r[field]
-                a[field + "_hash"] = digest(path) if path.exists() else ""
-            if a["eeg_hash"] in seen:
-                a["status"] = "duplicate recording"
-                continue
-            key = hashlib.sha256(
-                json.dumps(
-                    [
-                        a,
-                        digest(Path(__file__)),
-                        digest(Path(__file__).with_name("rt_pipeline.py")),
-                        mne.__version__,
-                    ],
-                    sort_keys=True,
-                ).encode()
-            ).hexdigest()
-            file = cache / (key + ".npz")
-            if file.exists():
-                with np.load(file, allow_pickle=False) as z:
-                    rows, x, stats = (
-                        z["rows"],
-                        z["features"],
-                        json.loads(z["stats"].item()),
-                    )
-            else:
-                rows, x, stats = extract(r)
-                tmp = file.with_suffix(".tmp")
-                with tmp.open("wb") as f:
-                    np.savez(f, rows=rows, features=x, stats=json.dumps(stats))
-                os.replace(tmp, file)
-            a.update(stats, retained=len(rows), status="ok" if len(rows) else "empty")
-            if len(rows):
-                seen.add(a["eeg_hash"])
-                frame = pd.DataFrame(rows, columns=["onset", "rt", "correct"])
-                for k in ("subject", "release", "run"):
-                    frame[k] = r[k]
-                frames.append(frame)
-                arrays.append(x)
-        except (
-            ValueError,
-            KeyError,
-            OSError,
-            RuntimeError,
-            IndexError,
-            EOFError,
-        ) as err:
-            a.update(status="error", reason=str(err))
-            print(r["eeg"], err)
-        if i % 50 == 0 or i == len(records):
-            print(f"{i}/{len(records)} recordings", flush=True)
-    report = pd.DataFrame(audit)
-    report.to_csv(out / "recordings.csv", index=False)
-    if not frames:
-        raise ValueError("No valid runs. Check recordings.csv")
-    meta = pd.concat(frames, ignore_index=True)
-    meta.groupby("release").agg(
-        subjects=("subject", "nunique"), trials=("rt", "size")
-    ).to_csv(out / "counts.csv")
-    if set(meta.release) != set(releases) or (report.status == "error").mean() > 0.1:
-        raise ValueError(
-            "Missing release or >10% recording errors. Inspect recordings.csv."
-        )
-    return sequences(meta, np.concatenate(arrays)), report

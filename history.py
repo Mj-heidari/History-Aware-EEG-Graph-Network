@@ -32,29 +32,13 @@ def history(frame):
     return pd.DataFrame(dict(rows)).T.sort_index().reset_index(drop=True)
 
 
-def memory(frame, mask):
-    """Past outcomes aligned to the corresponding EEG windows. Right-aligned, oldest first."""
-    aux = np.zeros((len(frame), 10, 3), dtype=np.float32)
-    for ids in frame.groupby(
-        ["release", "subject", "run"], sort=False
-    ).indices.values():
-        onset = frame.onset.to_numpy()[ids]
-        y = np.log(frame.rt.to_numpy()[ids])
-        hit = frame.correct.to_numpy()[ids]
-        for j, i in enumerate(ids):
-            if j == 0:
-                continue
-            start = max(0, j - 10)
-            count = j - start
-            if count != mask[i, :-1].sum():
-                raise ValueError("Mismatched memory length")
-            if np.any(onset[start:j] + np.exp(y[start:j]) >= onset[j]):
-                raise ValueError("Response unavailable at forecast time")
-            aux[i, -count:] = np.column_stack(
-                [
-                    y[start:j],
-                    hit[start:j] - 0.5,
-                    np.log1p(onset[j] - onset[start:j]) / 4,
-                ]
-            )
-    return aux
+def make_targets(frame):
+    """Eligibility is known at onset. Only the outcome uses the current response."""
+    b = history(frame)
+    q = frame.groupby(["release", "subject", "run"], sort=False).rt.transform(
+        lambda v: v.shift(1).rolling(20, min_periods=5).quantile(0.8)
+    )
+    slow = np.where(q.notna(), (frame.rt > q).astype(float), np.nan)
+    b["threshold_known"] = q.notna().astype(float)
+    b["threshold_log"] = np.log(q).fillna(b.median_5)
+    return b, slow

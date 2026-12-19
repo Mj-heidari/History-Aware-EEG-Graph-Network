@@ -1,69 +1,118 @@
-HBN contrast change detection | V5 exploratory study
+HBN contrast change detection | V6 exploratory raw EEG study
 
-Open the extracted HBN_V5 folder in VS Code. Use the same Python environment
-as V4. If dependencies are missing, install requirements.txt in a separate
-environment with install.py. Run check.py, then run.py. The default BDF root
-is D:\EEG_Dataset\HBN_100Hz. Results go to outputs/development in this folder.
-A repeat run overwrites this folder's metrics and weights. Keep V4 separate.
+Local execution
+Open HBN_V6 in VS Code. Use the existing V5 interpreter or a dedicated Python
+3.11/3.12 environment. Run install.py only if dependencies are missing.
+Select Run Python File on check.py, then run.py. No command-line arguments.
+The root in settings.py is D:\EEG_Dataset\HBN_100Hz. R4_L100_bdf, R5_L100_bdf
+and R7_L100_bdf must be present. R9 is excluded. Keep V4 and V5 separate.
 
-This follow-up was designed after observing V4 R9 results. The only releases
-used here are R4, R5 and R7. Each is evaluated once with the other two used
-for training, without checkpoint selection on the evaluation release. The
-evaluation is internal and exploratory. An independent claim for V5 needs
-fresh, disjoint participants after the model design has been fixed. Preserve
-the original R9 results and distinguish them from all V5 estimates.
+Allow roughly 10 GB of free space beyond the source data. The cache and
+memory-mapped windows use about 5 GB for 40,000 trials. CUDA is detected
+automatically. BATCH defaults to 64. Lower it before starting if necessary.
+A full run trains nine neural variants with three seeds and three outer
+folds (81 fits), plus tree models. Completed seed files are reused when the
+code, versions, device type and input audit match. An interrupted seed
+restarts. Use the same interpreter and files to resume. Avoid simultaneous
+runs in the same folder. A final message identifies outputs/V6_results.zip.
 
-Outcome and windows
-The V4 event and inclusion rules remain in force. Each prediction uses a
-two-second 100 Hz EEG window ending before the target, at least one previous
-eligible response and at most ten prior EEG windows in the same run. Each
-participant needs ten scored trials. No future responses enter the model.
-The target is natural log RT in seconds. Subtracting the same rolling personal
-median from outcome and forecast leaves absolute log error unchanged.
-Released data may have been filtered before window extraction. The protocol
-is retrospective and does not establish real-time or site generalization.
+Sharing and storage
+V6_results.zip holds analysis tables, trial predictions, evaluation figures,
+attribution summaries and seed arrays. Participant identifiers are replaced
+with local codes, but the file still contains individual data. Keep it
+private and respect data-use restrictions. No raw EEG, original IDs, file
+paths, split listings, serialized models or model weights are required for
+the analysis ZIP. The outputs directory also contains private data and
+a detailed recording audit. Do not publish that directory.
 
-Predictors
-rolling             Median of up to five earlier log RTs.
-squared_tree        Behavioral gradient boosting, squared-error loss.
-median_tree         Same features, absolute-error loss.
-behavior_memory     No EEG. Query past outcomes using behavior and lag.
-current_graph       Current EEG added to query and readout.
-unpaired_graph      Current EEG plus a pooled summary of earlier EEG.
-paired_graph        Current EEG queries past EEG keys and paired outcome values.
+Study specification
+This development study follows the earlier V4 R9 evaluation. It has no fresh
+external holdout. Each release is evaluated using models learned from the
+other two. A fixed participant split reserves 15% of each outer training pool
+for stopping and classifier cutoffs. The other participants supply all
+fitted transformations, self-supervised pretraining, tree fits and supervised
+network training. Inner scores select the minimum participant log MAE, with
+12 epochs maximum and patience four. Evaluation participants supply only
+past observations for their individual histories. No test-label fine tuning.
 
-The 19 behavioral features include one-step history, time since response,
-elapsed time, trial position, correctness summaries, deviation from earlier
-median and trailing log RT statistics at 3, 5, 10 and 30 trials. Each neural
-model corrects the median tree. Grouped five-fold offsets are computed only
-inside each training partition. Training uses Smooth L1 with beta 0.025 on
-log RT, inverse participant trial counts, 12 fixed epochs and three seeds.
-Predictions average log RT before conversion to milliseconds. The graph uses
-six regions and ten features per region. Five full-window spectral features
-are augmented by late-minus-early changes across the two one-second halves.
-The graph has four heads and learned regional edge biases. The temporal
-attention receives previous log RT, correctness and elapsed lag. When the
-previous EEG vectors are averaged, individual EEG-outcome alignment is lost.
+A retained trial has exactly one target in the trial interval. RT is the first
+subsequent response in [0.15, 2.4) seconds before the next start. Correct and
+incorrect responses are eligible. Require at least one previous response and
+ten scored trials per person. Exclusions condition results on response and
+data availability. The task is retrospective, conditional on target timing.
+Source preprocessing may use information beyond the extraction window.
 
-Primary exploratory contrast
-Compare paired_graph with behavior_memory on mean participant log MAE.
-Use median_tree to test whether acquiring EEG helps relative to the robust
-tree alone. Compare current_graph and unpaired_graph with paired_graph to
-assess temporal context and pairing. A gain over squared_tree alone cannot
-support an EEG claim. Report all seven models and all three release scores.
+Each window ends strictly before target onset and includes 250 samples
+entirely within the same trial. The order is E1 to E128 at 100 Hz. Missing
+and marked-bad electrodes are zero filled. At least 96 available electrodes
+and 90 nonflat traces are required. The pipeline uses a sample-wise median
+reference, 1–40 Hz fourth-order Butterworth forward-backward filtering inside
+each window and a running per-electrode RMS based on earlier windows only.
+The initial scale is 15 microvolts. Update weight is 0.15 after each window.
+Clipping limits extreme values. These steps do not eliminate muscle or
+ocular confounds. Inspect outputs/recordings.csv for losses and errors.
 
-metrics.csv and by_release.csv summarize the same held-out predictions.
-paired.csv is paired_graph minus each control. Negative favors paired_graph.
-Intervals are descriptive 95% percentiles from 5,000 participant resamples,
-conditional on these fits, without correction for multiple comparisons or
-overlapping training folds. Predictions and seed predictions are in log seconds.
-A complete run ends with complete.json. Keep trial-level files local.
+Forecasts
+The shared tree offsets model log RT with absolute loss and slow-response
+log odds with binary boosting. Inner training offsets are grouped out-of-fold.
+All models receive the same behavioral information, including prior RTs,
+correctness, history length, time since response, trial timing, foreperiod,
+and the running threshold. No current response or correctness is an input.
+A slow response exceeds the empirical 80th percentile of the previous
+5–20 retained responses within that run. Before five prior responses, only
+the regression objective applies. This proxy measures relative slowing.
+It cannot diagnose a lapse of attention.
 
-Archive pilot
-pilot.py is optional. Place selective_rank_2028.zip one level above HBN_V5 or
-supply its path as the first argument. pilot_metrics.csv contains aggregate
-development results. This pilot reconstructs history from scored V4 rows only.
-V4 omitted the first retained response in each run from split.csv, so the first
-scored row has missing prior values in the pilot. The trees handle them natively.
-run.py builds histories before removing context-only rows and can differ.
-The archive contains no regional EEG values. The pilot measures behavior only.
+tree            Behavioral gradient boosting
+behavior        Behavioral neural corrections to both tree offsets
+eegnet          Compact EEGNet-style depthwise and separable convolution
+shallow         ShallowConvNet-style squaring and log power
+tcn             Dilated temporal residual convolutions
+conformer       EEG Conformer-style convolutions and transformer attention
+selective       Input-dependent diagonal recurrent state
+graph_scratch   Dynamic electrode attention without pretraining
+graph_static    Electrode-ID attention with pretraining
+graph_ssl       Input-dependent graph with selective state and pretraining
+
+All architecture names denote study-specific adaptations. No external
+pretrained weights are loaded. The graph processes EEG with three temporal
+filter lengths, electrode attention, pooled time tokens, a diagonal state
+recurrence and temporal attention. Three training-only self-supervised
+epochs predict five unmasked spectral power summaries from masked EEG.
+The static variant uses electrode IDs for queries and keys. Its values
+and electrode pooling still depend on the input. All neural variants use
+Smooth L1 (beta 0.025) plus 0.12 times binary cross-entropy, inverse trial
+count weights and mean log predictions/logits over seeds 2026–2028.
+
+Interpretation
+Primary exploratory contrast is graph_ssl minus behavior on participant
+mean log MAE. Compare with tree too. Negative differences favor graph_ssl.
+The two graph ablations assess the importance of pretraining and adaptive
+edges. Classification is secondary. Its cutoff maximizes Youden's J in
+inner validation. Report AUROC, average precision (AP), prevalence,
+sensitivity, specificity, balanced accuracy and Brier score. Pooled scores
+are trial weighted. within_person.csv excludes individuals with only one
+class. Positive AUROC and AP differences favor the graph. Intervals use
+5,000 paired participant bootstrap draws conditional on the fitted models.
+These are unadjusted descriptive intervals, ignoring shared training folds.
+
+trial_alignment.csv compares the same graph with current versus previous
+scored EEG while keeping the current behavioral variables fixed. Each run's
+first scored row is omitted. This is a timing sensitivity analysis. Adjacent
+EEG can remain correlated. error_decomposition.csv partitions participant
+log MSE into a weighted mean squared run bias and within-run centered MSE.
+Complete-run means appear only in scoring. This is not a decomposition of MAE.
+Attributions average absolute input times gradient on up to 384 held-out
+windows per fold. Electrode and time summaries normalize each task and
+release to mean one. They measure local model sensitivity, not causation.
+
+Optional scripts
+smoke.py uses pyedflib in addition to requirements.txt. It creates a temporary
+synthetic study and checks export and resume, without reading the data root.
+pilot.py and pilot_neural.py reproduce behavior-only benchmarks from the V5
+development.zip one level above HBN_V6. The former uses the complete training
+pool and grouped out-of-fold cutoffs. The latter uses inner stopping splits.
+Neither archive pilot has foreperiod or context-only first trials.
+previous_runs.py reads locked_R9.zip and development.zip one level above
+HBN_V6 to reproduce the post-hoc V4 and V5 decomposition. The main run does
+not need any historical ZIP file. Only check.py and run.py are needed.

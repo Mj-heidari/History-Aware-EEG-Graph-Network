@@ -1,66 +1,72 @@
-"""Small CPU tests, independent of the dataset."""
+"""Small CPU checks. No recordings or output directory required."""
 
-from tempfile import TemporaryDirectory
-from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
-from history import history, memory
-from network import VARIANTS, ResponseMemory
-from rt_pipeline import sequences
-import run
+from history import make_targets
+from raw_data import window
+from events import trial_table
+from models import Forecast
+from settings import MODELS, CHANNELS, SAMPLES
+from train import proxy
 
 
 def check():
     torch.set_num_threads(2)
     torch.manual_seed(2026)
-    torch.backends.mha.set_fastpath_enabled(False)
-    m = pd.DataFrame(
-        [
-            dict(
-                release=r,
-                subject=f"{r}_{s}",
-                run=1,
-                onset=5 * j + 3,
-                rt=0.4 + 0.015 * j,
-                correct=j % 2,
-            )
-            for r in run.RELEASES
-            for s in range(3)
-            for j in range(14)
-        ]
+    events = pd.DataFrame(
+        {
+            "onset": [0.1, 3.3, 4.1],
+            "value": ["contrastTrial_start", "left_target", "left_buttonPress"],
+        }
     )
-    m, x, mask, _ = sequences(m, np.random.default_rng(42).normal(size=(len(m), 6, 10)))
-    a = history(m)
-    mem = memory(m, mask)
-    changed = m.copy()
-    changed.loc[6, ["rt", "correct"]] = [1.2, 1]
-    pd.testing.assert_frame_equal(history(changed).iloc[:7], a.iloc[:7])
-    np.testing.assert_array_equal(memory(changed, mask)[:7], mem[:7])
-    assert np.isclose(mem[12, -1, 0], np.log(m.rt.iloc[11]))
-    assert np.isclose(a.median_5.iloc[12], np.log(m.rt.iloc[7:12]).median())
-    assert np.all(mem[14] == 0)
-    inputs = [torch.tensor(t[1:12]) for t in (x, mask, a.fillna(0).to_numpy("f"), mem)]
-    for name in VARIANTS:
-        net = ResponseMemory(name, a.shape[1])
-        net(*inputs).sum().backward()
+    t, _ = trial_table(events, min_rt=0.15, max_rt=2.4)
+    np.testing.assert_allclose(t.foreperiod, [3.2])
+    f = pd.DataFrame(
+        {
+            "release": "R4",
+            "subject": "a",
+            "run": np.repeat([1, 2], 10),
+            "rt": np.linspace(0.4, 1.8, 20),
+            "correct": 1,
+            "onset": np.arange(20) * 6,
+        }
+    )
+    b, y = make_targets(f)
+    assert np.isnan(y[:5]).all() and np.isnan(y[10:15]).all() and y[5] == 1
+    f.loc[6, ["rt", "correct"]] = [0.2, 0]
+    new, changed = make_targets(f)
+    pd.testing.assert_frame_equal(b.iloc[:7], new.iloc[:7])
+    assert changed[6] == 0 and y[6] == 1
+    pd.testing.assert_frame_equal(b.iloc[10:], new.iloc[10:])
+    raw = np.random.default_rng(1).normal(0, 20, (CHANNELS, SAMPLES))
+    scale = np.full(CHANNELS, 15.0)
+    v, next_scale = window(raw, scale)
+    assert v.shape == raw.shape and not np.allclose(next_scale, scale)
+    assert np.all(scale == 15.0)
+    x = torch.randn(4, CHANNELS, SAMPLES)
+    x[:, 0] = 0
+    assert proxy(x).shape == (4, 5)
+    features = torch.randn(4, 24)
+    for name in MODELS:
+        net = Forecast(name, 24)
+        pred = net(x, features)
+        assert pred.shape == (4, 2) and torch.isfinite(pred).all()
+        pred.square().sum().backward()
         assert all(
             w.grad is not None and torch.isfinite(w.grad).all()
             for w in net.parameters()
         )
         net.eval()
         with torch.no_grad():
-            baseline = net(*inputs)
-            new = inputs[0].clone()
-            new[~inputs[1]] = 100
-            torch.testing.assert_close(net(new, *inputs[1:]), baseline)
-            new[-1, :-1] = new[-1, :-1].flip(0)
-            revised = net(new, *inputs[1:])
-            if name == "paired_graph":
-                assert abs(float(revised[-1] - baseline[-1])) > 1e-7
+            p = net(x, features)
+            q = net(x * 0, features)
+            if name == "behavior":
+                torch.testing.assert_close(p, q)
             else:
-                torch.testing.assert_close(revised, baseline)
-    print("All checks passed")
+                assert not torch.allclose(p, q)
+        print(name, sum(w.numel() for w in net.parameters()), "OK")
+    print("Checks passed")
 
 
 if __name__ == "__main__":

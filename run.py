@@ -1,165 +1,177 @@
-"""Exploratory leave-one-release-out evaluation on the three development releases."""
+"""V6 participant-disjoint development study. No R9 access."""
 
 import os
 
 os.environ.setdefault("OMP_NUM_THREADS", "4")
-import json
-from pathlib import Path
+import json, sys, hashlib, zipfile
+from importlib.metadata import version
 import joblib
 import numpy as np
 import pandas as pd
 import torch
+from sklearn.model_selection import GroupShuffleSplit
 from sklearn.preprocessing import StandardScaler
-from hbn_io import dataset, digest
-from baseline import offsets, tree
-from network import VARIANTS, ResponseMemory
-from history import history, memory
-from results import summarize
-
-ROOT = Path(r"D:\EEG_Dataset\HBN_100Hz")
-HERE = Path(__file__).resolve().parent
-OUT = HERE / "outputs" / "development"
-RELEASES = ("R4", "R5", "R7")
-SEEDS = (2026, 2027, 2028)
-EPOCHS = 12
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+from events import digest
+from settings import HERE, OUT, ROOT, RELEASES, MODELS, SEEDS
+from raw_data import prepare
+from baseline import apply_pair, crossfit, cutoff
+from train import fit, DEVICE
+from metrics import export
+from figures import plots
+from diagnostics import evaluate
 
 
-def fit_network(name, seed, data, train, test, target, weights, path):
-    torch.manual_seed(seed)
-    net = ResponseMemory(name, data[2].shape[1]).to(DEVICE)
-    opt = torch.optim.AdamW(net.parameters(), lr=0.0008, weight_decay=0.005)
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(opt, EPOCHS, eta_min=0.00008)
-    loss_fn = torch.nn.SmoothL1Loss(beta=0.025, reduction="none")
-    rng = torch.Generator().manual_seed(seed)
-    for epoch in range(EPOCHS):
-        net.train()
-        order = train[torch.randperm(len(train), generator=rng).to(DEVICE)]
-        for idx in order.split(128):
-            opt.zero_grad(set_to_none=True)
-            mu = net(*(a[idx] for a in data))
-            loss = (weights[idx] * loss_fn(mu, target[idx])).mean()
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(
-                net.parameters(), 1.0, error_if_nonfinite=True
-            )
-            opt.step()
-        scheduler.step()
-    torch.save(net.state_dict(), path)
-    net.eval()
-    with torch.no_grad():
-        return (
-            torch.cat([net(*(a[i] for a in data)) for i in test.split(256)])
-            .cpu()
-            .numpy()
+def fold(f, b, x, r, out):
+    dst = out / r
+    dst.mkdir(exist_ok=True)
+    test = np.flatnonzero(f.release.values == r)
+    dev = np.flatnonzero(f.release.values != r)
+    a, v = next(
+        GroupShuffleSplit(n_splits=1, test_size=0.15, random_state=2026).split(
+            dev, groups=f.subject.values[dev]
         )
-
-
-def fold(meta, x, valid, beh, past, median_column, release):
-    dest = OUT / release
-    dest.mkdir(exist_ok=True)
-    test = np.flatnonzero(meta.release.to_numpy() == release)
-    train = np.flatnonzero(meta.release.to_numpy() != release)
-    groups = meta.subject.to_numpy()
-    if not len(test) or set(groups[train]) & set(groups[test]):
-        raise ValueError("Empty fold or participant overlap")
-    y = np.log(meta.rt.to_numpy())
-    oof, reg = offsets(beh[train], y[train], groups[train])
-    base = reg.predict(beh)
+    )
+    train, valid = dev[a], dev[v]
+    people = f.subject.values
+    if (
+        len(set(people[train])) < 5
+        or set(people[test]) & set(people[dev])
+        or set(people[train]) & set(people[valid])
+    ):
+        raise ValueError("Participant split is invalid")
+    split = f[["release", "subject", "run", "onset"]].copy()
+    split["role"] = "train"
+    split.loc[valid, "role"] = "inner"
+    split.loc[test, "role"] = "evaluation"
+    split.to_csv(dst / "split.csv", index=False)
+    target = np.column_stack([np.log(f.rt), f.slow])
+    target[test] = np.nan
+    oof, pair = crossfit(b[train], target[train, 0], target[train, 1], people[train])
+    base = apply_pair(pair, b)
     base[train] = oof
-    squared = tree("squared_error").fit(beh[train], y[train])
-    raw = np.column_stack([beh, base])
-    bs = StandardScaler().fit(raw[train])
-    es = StandardScaler().fit(x[train, -1].reshape(-1, 10))
-    eeg = es.transform(x.reshape(-1, 10)).reshape(x.shape).clip(-6, 6)
-    eeg[~valid] = 0
-    data = [
-        torch.as_tensor(v, dtype=d, device=DEVICE)
-        for v, d in zip(
-            (eeg, valid, bs.transform(raw).clip(-6, 6), past),
-            (torch.float32, torch.bool, torch.float32, torch.float32),
-        )
-    ]
-    joblib.dump((reg, squared, bs, es), dest / "estimators.joblib", compress=3)
-    weights = np.zeros(len(y))
-    counts = meta.subject.iloc[train].value_counts()
-    weights[train] = (
-        len(train) / len(counts) / meta.subject.iloc[train].map(counts).values
-    )
-    residual = np.zeros_like(y)
-    residual[train] = y[train] - oof
-    args = [
-        torch.as_tensor(a, device=DEVICE)
-        for a in (train, test, residual.astype("f"), weights.astype("f"))
-    ]
-    preds = dict(
-        rolling=beh[test, median_column],
-        squared_tree=squared.predict(beh[test]),
-        median_tree=base[test],
-    )
-    seeds = {}
-    for name in VARIANTS:
-        values = []
+    raw = np.column_stack([b, base])
+    scaler = StandardScaler().fit(raw[train])
+    features = scaler.transform(raw).clip(-6, 6)
+    joblib.dump((scaler, pair), dst / "behavior.joblib", compress=3)
+    weights = np.ones(len(f))
+    for ids in (train, valid):
+        counts = f.subject.iloc[ids].value_counts()
+        weights[ids] = len(ids) / len(counts) / f.subject.iloc[ids].map(counts).values
+    previous = f.groupby(["release", "subject", "run"]).onset.shift(1)
+    previous = np.where(previous.isna(), -1, np.arange(len(f)) - 1)
+    if not np.isin(previous[test][previous[test] >= 0], test).all():
+        raise ValueError("Invalid trial order")
+    outputs = []
+    curves = []
+
+    def record(name, val, pred):
+        threshold = cutoff(target[valid, 1], val[:, 1])
+        frame = f.iloc[test].copy()
+        frame["model"] = name
+        frame["predicted_log_rt"] = pred[:, 0]
+        frame["score"] = pred[:, 1]
+        frame["cutoff"] = threshold
+        outputs.append(frame)
+
+    record("tree", base[valid], base[test])
+    for name in MODELS:
+        vals = []
+        tests = []
+        attrs = []
+        lagged = []
         for seed in SEEDS:
-            print(release, name, seed, flush=True)
-            pred = base[test] + fit_network(
-                name, seed, data, *args, dest / f"{name}_{seed}.pt"
-            )
-            seeds[f"{name}_{seed}"] = pred
-            values.append(pred)
-        preds[name] = np.mean(values, axis=0)
-    frame = meta.iloc[test].reset_index(drop=True)
-    pd.concat([frame, pd.DataFrame(seeds)], axis=1).to_csv(
-        dest / "seed_predictions.csv", index=False
-    )
-    return pd.concat([frame, pd.DataFrame(preds)], axis=1)
+            path = dst / f"{name}_{seed}.npz"
+            if not (path.exists() and path.with_suffix(".pt").exists()):
+                fit(
+                    name,
+                    seed,
+                    x,
+                    features,
+                    base,
+                    target,
+                    train,
+                    valid,
+                    test,
+                    weights,
+                    path,
+                    previous,
+                )
+            with np.load(path, allow_pickle=False) as z:
+                vals.append(z["val"])
+                tests.append(z["test"])
+                curves.extend(
+                    [
+                        [r, name, seed, i + 1, loss, i + 1 == int(z["epoch"])]
+                        for i, loss in enumerate(z["curve"])
+                    ]
+                )
+                if "saliency" in z:
+                    attrs.append(z["saliency"])
+                    lagged.append(z["previous"])
+        record(name, np.mean(vals, axis=0), np.mean(tests, axis=0))
+        if attrs:
+            outputs[-1]["prev_prediction"] = np.mean(lagged, axis=0)[:, 0]
+            np.save(dst / "attribution.npy", np.mean(attrs, axis=0))
+    return pd.concat(outputs, ignore_index=True), curves
 
 
 def execute():
     torch.set_num_threads(min(torch.get_num_threads(), 4))
     torch.backends.mha.set_fastpath_enabled(False)
-    OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "complete.json").unlink(missing_ok=True)
-    (meta, x, mask, _), audit = dataset(ROOT, OUT, RELEASES)
-    beh = history(meta)
-    past = memory(meta, mask)
-    keep = mask[:, -2]
-    counts = meta.subject[keep].value_counts()
-    keep = keep & meta.subject.isin(counts[counts >= 10].index).values
-    meta = meta.loc[keep].reset_index(drop=True)
-    features = beh.loc[keep].to_numpy(dtype=float)
-    if not np.isfinite(features).all() or "median_5" not in beh.columns:
-        raise ValueError("Unexpected history feature layout")
-    print(DEVICE, len(meta), meta.subject.nunique(), flush=True)
-    export = dict(
-        releases=RELEASES,
+    OUT.mkdir(exist_ok=True, parents=True)
+    if (OUT / "V6_results.zip").exists():
+        (OUT / "V6_results.zip").replace(OUT / "V6_previous.zip")
+    print("Device", DEVICE, "Root", ROOT, flush=True)
+    f, b, x = prepare(ROOT, OUT)
+    config = dict(
+        code={p.name: digest(p) for p in HERE.glob("*.py")},
+        data=digest(OUT / "recordings.csv"),
+        features=list(b.columns),
         seeds=SEEDS,
-        epochs=EPOCHS,
-        features=list(beh.columns),
-        scripts={p.name: digest(p) for p in HERE.glob("*.py")},
-        audit=digest(OUT / "recordings.csv"),
-        torch=str(torch.__version__),
+        models=MODELS,
+        python=sys.version,
+        device=DEVICE,
+        packages={
+            k: version(k)
+            for k in ["numpy", "pandas", "scikit-learn", "torch", "mne", "scipy"]
+        },
     )
-    (OUT / "settings.json").write_text(json.dumps(export, indent=2))
-    arr = (
-        meta,
-        x[keep],
-        mask[keep],
-        features,
-        past[keep],
-        beh.columns.get_loc("median_5"),
+    key = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]
+    out = OUT / key
+    out.mkdir(exist_ok=True)
+    print("Experiment", out, flush=True)
+    (out / "settings.json").write_text(json.dumps(config, indent=2))
+    parts = []
+    curves = []
+    for r in RELEASES:
+        print("Evaluation release", r, flush=True)
+        part, values = fold(f, b.to_numpy(), x, r, out)
+        parts.append(part)
+        curves.extend(values)
+    frame = pd.concat(parts, ignore_index=True)
+    frame["subject"] = frame.subject.map(
+        {key: f"P{i:04d}" for i, key in enumerate(sorted(f.subject.unique()), 1)}
     )
-    frames = [fold(*arr, release) for release in RELEASES]
-    summarize(pd.concat(frames, ignore_index=True), OUT)
-    (OUT / "complete.json").write_text(
-        json.dumps(
-            dict(
-                metrics=digest(OUT / "metrics.csv"),
-                settings=digest(OUT / "settings.json"),
-            )
-        )
+    audit = pd.read_csv(OUT / "recordings.csv")
+    audit.groupby(["release", "status"]).size().rename("runs").to_csv(
+        out / "recording_counts.csv"
     )
-    print("Finished", OUT)
+    pd.DataFrame(
+        curves, columns=["release", "model", "seed", "epoch", "inner_mae", "selected"]
+    ).to_csv(out / "curves.csv", index=False)
+    export(frame, out)
+    evaluate(frame, out)
+    plots(out)
+    with zipfile.ZipFile(OUT / "V6_results.tmp", "w", zipfile.ZIP_DEFLATED) as z:
+        for path in out.iterdir():
+            if path.is_file():
+                z.write(path, path.name)
+        for r in RELEASES:
+            for path in (out / r).glob("*"):
+                if path.suffix in (".npz", ".npy"):
+                    z.write(path, path.relative_to(out))
+    (OUT / "V6_results.tmp").replace(OUT / "V6_results.zip")
+    print("Finished", OUT / "V6_results.zip")
 
 
 if __name__ == "__main__":
